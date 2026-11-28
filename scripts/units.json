@@ -68,5 +68,41 @@
 	"u/ml→U/mL": {
 		"unit": "U/mL",
 		"count": 1
+	},
+	"thousand/ul→10^3/uL": {
+		"unit": "10^3/uL",
+		"count": 1
+	},
+	"million/ul→10^6/uL": {
+		"unit": "10^6/uL",
+		"count": 1
+	},
+	"miu/ml→mIU/mL": {
+		"unit": "mIU/mL",
+		"count": 1
+	},
+	"thousand/ul→/HPF": {
+		"unit": "/HPF",
+		"count": 1
+	},
+	"million/ul→/HPF": {
+		"unit": "/HPF",
+		"count": 1
+	},
+	"/HPF→/HPF": {
+		"unit": "/HPF",
+		"count": 1
+	},
+	"/hpf→/HPF": {
+		"unit": "/HPF",
+		"count": 1
+	},
+	"/lpf→/LPF": {
+		"unit": "/LPF",
+		"count": 1
+	},
+	"uiu/ml→uIU/mL": {
+		"unit": "uIU/mL",
+		"count": 1
 	}
 }
