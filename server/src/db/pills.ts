@@ -1,4 +1,4 @@
-import { generateText } from 'ai';
+import { generateText, Output } from 'ai';
 import { and, asc, eq, inArray, like, or } from 'drizzle-orm';
 import { z } from 'zod';
 
@@ -149,7 +149,6 @@ const PILL_IMAGE_EXTRACTION_TIMEOUT_MS = 45_000;
 type PillRecord = ReturnType<typeof buildPillsPayload>[number];
 type PillsReadDb = Pick<VitalsDatabase, 'select'>;
 type PillsWriteDb = Pick<VitalsDatabase, 'delete' | 'insert' | 'select' | 'update'>;
-type PillImageExtraction = z.infer<typeof pillImageExtractionSchema>;
 type PillImageMetadataRow = {
 	id: number;
 	pillId: number;
@@ -163,7 +162,7 @@ type PreparedPillImageInput = z.infer<typeof pillImageInputSchema> & {
 	};
 };
 
-function getTodayDateString() {
+export function getTodayDateString() {
 	const date = new Date();
 	const year = String(date.getFullYear());
 	const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -174,29 +173,6 @@ function getTodayDateString() {
 function normalizeOptionalText(value: string | null | undefined) {
 	const trimmed = value?.trim() ?? '';
 	return trimmed.length > 0 ? trimmed : null;
-}
-
-function parseJsonFromText(text: string) {
-	const trimmedText = text.trim();
-	let jsonText: string;
-
-	if (trimmedText.startsWith('```')) {
-		const withoutOpeningFence = trimmedText.replace(/^```(?:json)?\s*/i, '');
-		jsonText = withoutOpeningFence.replace(/\s*```$/, '');
-	} else {
-		const firstObjectCharacter = trimmedText.indexOf('{');
-		const lastObjectCharacter = trimmedText.lastIndexOf('}');
-		if (firstObjectCharacter < 0 || lastObjectCharacter <= firstObjectCharacter) {
-			throw new Error('Model response did not contain valid JSON.');
-		}
-		jsonText = trimmedText.slice(firstObjectCharacter, lastObjectCharacter + 1);
-	}
-
-	try {
-		return JSON.parse(jsonText);
-	} catch (error) {
-		throw new Error(`Model response was not valid JSON.\n\n${getDebugErrorMessage(error)}`);
-	}
 }
 
 function sanitizePillComponents(input: z.infer<typeof pillUpsertInputSchema>['components']) {
@@ -378,60 +354,6 @@ function isTimeoutError(error: unknown) {
 	);
 }
 
-function getDebugErrorMessage(error: unknown) {
-	const message =
-		error instanceof Error ? `${error.name}: ${error.message}` : `Error: ${String(error)}`;
-	const details = safeJsonStringify(serializeError(error));
-	return details && details !== '{}' ? `${message}\n\n${details}` : message;
-}
-
-function serializeError(error: unknown): unknown {
-	if (typeof error === 'bigint') {
-		return error.toString();
-	}
-	if (typeof error !== 'object' || error === null) {
-		return error;
-	}
-
-	const output: Record<string, unknown> = {};
-	for (const key of Reflect.ownKeys(error)) {
-		output[String(key)] = (error as Record<PropertyKey, unknown>)[key];
-	}
-	if (error instanceof Error) {
-		output.name = error.name;
-		output.message = error.message;
-		output.stack = error.stack;
-		output.cause = serializeError(error.cause);
-	}
-
-	return output;
-}
-
-function safeJsonStringify(value: unknown) {
-	try {
-		return JSON.stringify(value, getCircularJsonReplacer(), 2);
-	} catch {
-		return String(value);
-	}
-}
-
-function getCircularJsonReplacer() {
-	const seen = new WeakSet<object>();
-	return (_key: string, value: unknown) => {
-		if (typeof value === 'bigint') {
-			return value.toString();
-		}
-		if (typeof value !== 'object' || value === null) {
-			return value;
-		}
-		if (seen.has(value)) {
-			return '[Circular]';
-		}
-		seen.add(value);
-		return value;
-	};
-}
-
 function normalizeStoredPillTiming(
 	value: string | null | undefined,
 ): z.infer<typeof pillTimingSchema> | null {
@@ -483,26 +405,11 @@ function buildPillsPayload(args: {
 			count: number;
 			timing: z.infer<typeof pillTimingSchema> | null;
 			daysOfWeek: z.infer<typeof pillWeekdaySchema>[];
-			tags: Array<{
-				id: number;
-				name: string;
-				color: string;
-				note: string | null;
-				createdDate: string;
-			}>;
+			tags: TagRow[];
 		}>
 	>();
 	const tagsById = new Map(args.tagRows.map(row => [row.id, row]));
-	const tagsByPeriodId = new Map<
-		number,
-		Array<{
-			id: number;
-			name: string;
-			color: string;
-			note: string | null;
-			createdDate: string;
-		}>
-	>();
+	const tagsByPeriodId = new Map<number, TagRow[]>();
 
 	for (const row of args.componentRows) {
 		const list = componentMap.get(row.pillId) ?? [];
@@ -525,7 +432,7 @@ function buildPillsPayload(args: {
 		imageMap.set(row.pillId, list);
 	}
 
-	const tagsByPillId = new Map<number, typeof args.tagRows>();
+	const tagsByPillId = new Map<number, TagRow[]>();
 	for (const row of args.pillTagRows) {
 		const tag = tagsById.get(row.tagId);
 		if (!tag) {
@@ -543,13 +450,7 @@ function buildPillsPayload(args: {
 		}
 
 		const list = tagsByPeriodId.get(row.pillPeriodId) ?? [];
-		list.push({
-			id: tag.id,
-			name: tag.name,
-			color: tag.color,
-			note: tag.note,
-			createdDate: tag.createdDate,
-		});
+		list.push(tag);
 		tagsByPeriodId.set(row.pillPeriodId, list);
 	}
 
@@ -928,11 +829,12 @@ export async function extractPillFromImages(input: z.infer<typeof pillImageExtra
 		};
 	});
 
-	let modelText = '';
+	let parsedResponse: z.infer<typeof pillImageExtractionSchema>;
 
 	try {
 		const result = await generateText({
 			model: models.smart_and_expensive,
+			output: Output.object({ schema: pillImageExtractionSchema }),
 			messages: [
 				{
 					role: 'user',
@@ -941,18 +843,6 @@ export async function extractPillFromImages(input: z.infer<typeof pillImageExtra
 							type: 'text',
 							text: [
 								'Analyze all uploaded images together as one pill or supplement label extraction task.',
-								'Return exactly one valid JSON object and nothing else. Do not wrap it in markdown.',
-								'Schema:',
-								'{',
-								'  "detected": boolean,',
-								'  "name": string | null,',
-								'  "value": string | null,',
-								'  "unit": string | null,',
-								'  "note": string | null,',
-								'  "components": [{ "name": string, "value": string | null, "unit": string | null }],',
-								'  "extractionNotes": string | null,',
-								'  "confidence": number | null',
-								'}',
 								'Rules:',
 								'- If this is not clearly a supplement or medication label, set detected to false.',
 								'- The top-level value and unit are serving size only.',
@@ -974,24 +864,15 @@ export async function extractPillFromImages(input: z.infer<typeof pillImageExtra
 			timeout: { totalMs: PILL_IMAGE_EXTRACTION_TIMEOUT_MS },
 			system: 'You are a precise supplement label extraction engine.',
 		});
-		modelText = result.text;
+		parsedResponse = result.output;
 	} catch (error) {
 		if (isTimeoutError(error)) {
 			throw new Error(
-				`Image parsing timed out. Try again or upload fewer images.\n\n${getDebugErrorMessage(error)}`,
+				`Image parsing timed out. Try again or upload fewer images.\n\n${Bun.inspect(error)}`,
 			);
 		}
 
-		throw new Error(`Image parsing failed.\n\n${getDebugErrorMessage(error)}`);
-	}
-
-	let parsedResponse: PillImageExtraction;
-	try {
-		parsedResponse = pillImageExtractionSchema.parse(parseJsonFromText(modelText));
-	} catch (error) {
-		throw new Error(
-			`Image parsing failed.\n\n${getDebugErrorMessage(error)}\n\nModel response:\n${modelText}`,
-		);
+		throw new Error(`Image parsing failed.\n\n${Bun.inspect(error)}`);
 	}
 
 	return {

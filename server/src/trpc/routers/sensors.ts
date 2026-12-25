@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gte } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { VitalsDatabase } from 'server/db/client.ts';
-import { getPillsDashboard } from 'server/db/pills.ts';
+import { getPillsDashboard, getTodayDateString } from 'server/db/pills.ts';
 import {
 	diaryEntries,
 	diaryEntryTags,
@@ -16,6 +16,7 @@ import {
 	tags,
 } from 'server/db/schema.ts';
 import { createRouter, publicProcedure } from 'server/trpc/shared.ts';
+import { formatRange, formatServing, formatValue } from 'shared/format.ts';
 
 const sensorKeys = ['labs', 'pills', 'voiceMemos', 'macrofactor', 'whoop', 'workouts'] as const;
 const sensorOutputModes = ['json', 'text', 'csv'] as const;
@@ -330,14 +331,6 @@ function doPillPeriodsOverlapDateRange(
 	return period.startDate <= range.endDate && (!period.endDate || period.endDate > range.startDate);
 }
 
-function getTodayDateString() {
-	const date = new Date();
-	const year = String(date.getFullYear());
-	const month = String(date.getMonth() + 1).padStart(2, '0');
-	const day = String(date.getDate()).padStart(2, '0');
-	return `${year}-${month}-${day}`;
-}
-
 function runVoiceMemosSensor(db: VitalsDatabase, input: SensorRunInput): SensorRunResult {
 	const config = voiceMemosConfigSchema.parse(input.voiceMemos);
 	const entryRows = db
@@ -602,40 +595,6 @@ function splitTextFilter(value: string) {
 		.split(',')
 		.map(part => part.trim().toLocaleLowerCase())
 		.filter(Boolean);
-}
-
-function formatValue(valueText: string | null, valueNumeric: number | null) {
-	const text = valueText?.trim() ?? '';
-	if (text) {
-		return text;
-	}
-	if (valueNumeric === null) {
-		return '';
-	}
-	return Number.isInteger(valueNumeric)
-		? String(valueNumeric)
-		: Number(valueNumeric.toFixed(4)).toString();
-}
-
-function formatRange(rangeMin: number | null, rangeMax: number | null) {
-	if (rangeMin !== null && rangeMax !== null) {
-		return `${formatNumber(rangeMin)} - ${formatNumber(rangeMax)}`;
-	}
-	if (rangeMin !== null) {
-		return `>= ${formatNumber(rangeMin)}`;
-	}
-	if (rangeMax !== null) {
-		return `<= ${formatNumber(rangeMax)}`;
-	}
-	return '';
-}
-
-function formatNumber(value: number) {
-	return Number.isInteger(value) ? String(value) : Number(value.toFixed(4)).toString();
-}
-
-function formatServing(value?: string | null, unit?: string | null) {
-	return [value?.trim(), unit?.trim()].filter(Boolean).join(' ');
 }
 
 function formatPillPeriod(period: {

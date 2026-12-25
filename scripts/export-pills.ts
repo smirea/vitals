@@ -2,7 +2,8 @@
 import { createScript } from './createScript';
 
 import { getDatabase } from 'server/db/client';
-import { getPillsDashboard } from 'server/db/pills';
+import { getPillsDashboard, getTodayDateString } from 'server/db/pills';
+import { formatCsvRow, formatServing } from 'shared/format';
 
 const db = getDatabase();
 const headers = ['name', 'amount', 'timing', 'started', 'components(1component/line)', 'tags'];
@@ -57,14 +58,6 @@ const weekdayOptions = [
 ] satisfies Array<{ label: string; value: PillWeekday }>;
 const pillWeekdayValues = weekdayOptions.map(option => option.value);
 
-function getTodayDateString() {
-	const date = new Date();
-	const year = String(date.getFullYear());
-	const month = String(date.getMonth() + 1).padStart(2, '0');
-	const day = String(date.getDate()).padStart(2, '0');
-	return `${year}-${month}-${day}`;
-}
-
 function getActivePeriod(pill: PillRecord) {
 	const today = getTodayDateString();
 
@@ -102,14 +95,6 @@ function multiplyServingValue(value: string | null | undefined, count: number | 
 	return formatNumericValue(numericValue * normalizedCount);
 }
 
-function formatServing(value?: string | null, unit?: string | null) {
-	return [value?.trim(), unit?.trim()].filter(Boolean).join(' ');
-}
-
-function formatCsvRow(values: string[]) {
-	return values.map(formatCsvCell).join(',');
-}
-
 function normalizeWeekdaySelection(values: readonly PillWeekday[]) {
 	const selectedValues = new Set(values);
 	const orderedValues = pillWeekdayValues.filter(value => selectedValues.has(value));
@@ -145,12 +130,4 @@ function formatPillSchedule(period: Pick<PillPeriod, 'daysOfWeek' | 'timing'>) {
 	return [formatWeekdayFrequency(period.daysOfWeek), formatTimingPhrase(period.timing)]
 		.filter(Boolean)
 		.join(' ');
-}
-
-function formatCsvCell(value: string) {
-	if (!/[",\n\r]/.test(value)) {
-		return value;
-	}
-
-	return `"${value.replaceAll('"', '""')}"`;
 }
