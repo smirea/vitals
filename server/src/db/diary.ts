@@ -13,7 +13,6 @@ import {
 	diaryEntryTags,
 	diaryVoiceMemos,
 	type DiaryEntryRow,
-	type DiaryEntryTagRow,
 	type DiaryVoiceMemoRow,
 	locations,
 	type LocationRow,
@@ -71,20 +70,24 @@ export const diaryCreateEntryInputSchema = z.object({
 	location: diaryLocationInputSchema,
 });
 
+const voiceMemoInputShape = {
+	mediaKind: z.enum(['audio', 'video']).optional().default('audio'),
+	notes: z.string().trim().optional().default(''),
+	transcript: z.string().trim().optional().default(''),
+	fileName: z.string().trim().min(1),
+	mimeType: z.string().trim().min(1),
+	videoFileName: z.string().trim().min(1).optional(),
+	videoMimeType: z.string().trim().min(1).optional(),
+	tagNames: z.array(z.string().trim().min(1)).max(50).default([]),
+	location: diaryLocationInputSchema,
+};
+
 export const diaryUploadVoiceMemoInputSchema = z
 	.object({
-		mediaKind: z.enum(['audio', 'video']).optional().default('audio'),
-		notes: z.string().trim().optional().default(''),
-		transcript: z.string().trim().optional().default(''),
-		fileName: z.string().trim().min(1),
-		mimeType: z.string().trim().min(1),
+		...voiceMemoInputShape,
 		dataBase64: z.string().trim().min(1),
-		videoFileName: z.string().trim().min(1).optional(),
-		videoMimeType: z.string().trim().min(1).optional(),
 		videoDataBase64: z.string().trim().min(1).optional(),
 		durationSeconds: z.number().finite().positive().nullable().optional(),
-		tagNames: z.array(z.string().trim().min(1)).max(50).default([]),
-		location: diaryLocationInputSchema,
 	})
 	.superRefine((input, ctx) => {
 		if (input.mediaKind !== 'video') {
@@ -115,17 +118,7 @@ export const diaryUploadVoiceMemoInputSchema = z
 	});
 
 export const diaryStartVoiceMemoDraftInputSchema = z
-	.object({
-		mediaKind: z.enum(['audio', 'video']).optional().default('audio'),
-		notes: z.string().trim().optional().default(''),
-		transcript: z.string().trim().optional().default(''),
-		fileName: z.string().trim().min(1),
-		mimeType: z.string().trim().min(1),
-		videoFileName: z.string().trim().min(1).optional(),
-		videoMimeType: z.string().trim().min(1).optional(),
-		tagNames: z.array(z.string().trim().min(1)).max(50).default([]),
-		location: diaryLocationInputSchema,
-	})
+	.object(voiceMemoInputShape)
 	.refine(input => input.mediaKind === 'video' || (!input.videoFileName && !input.videoMimeType), {
 		message: 'Video metadata is only valid for video diary memos.',
 		path: ['videoFileName'],
@@ -629,35 +622,10 @@ function patchLivePcmWavHeader(audioPath: string) {
 }
 
 function findDiaryRecoveryByVoiceMemoId(voiceMemoId: number) {
-	if (!fs.existsSync(DIARY_RECOVERY_ROOT)) {
-		return null;
-	}
-
-	for (const day of fs.readdirSync(DIARY_RECOVERY_ROOT)) {
-		const dayPath = path.join(DIARY_RECOVERY_ROOT, day);
-		if (!fs.statSync(dayPath).isDirectory()) {
-			continue;
-		}
-
-		for (const fileName of fs.readdirSync(dayPath)) {
-			if (!fileName.endsWith('.json')) {
-				continue;
-			}
-
-			const metadataPath = path.join(dayPath, fileName);
-			const record = JSON.parse(
-				fs.readFileSync(metadataPath, 'utf8'),
-			) as DiaryVoiceMemoRecoveryRecord;
-			if (record.voiceMemoId === voiceMemoId) {
-				return {
-					metadataPath,
-					record,
-				};
-			}
-		}
-	}
-
-	return null;
+	return (
+		getDiaryRecoveryMetadataRecords().find(({ record }) => record.voiceMemoId === voiceMemoId) ??
+		null
+	);
 }
 
 function readDiaryRecoveryRecord(metadataPath: string) {
@@ -712,62 +680,35 @@ function getDiaryRecoveryMetadataRecords() {
 	return records;
 }
 
-function buildDiaryPayload(args: {
-	entryRows: DiaryEntryRow[];
-	locationRows: LocationRow[];
-	voiceMemoRows: DiaryVoiceMemoRow[];
-	entryTagRows: DiaryEntryTagRow[];
-	tagRows: TagRow[];
-}) {
-	const locationsById = new Map(args.locationRows.map(row => [row.id, row]));
-	const tagsById = new Map(args.tagRows.map(row => [row.id, row]));
-	const voiceMemosByEntryId = new Map<
-		number,
-		Array<{
-			id: number;
-			createdAt: string;
-			mediaKind: DiaryVoiceMemoRow['mediaKind'];
-			fileName: string;
-			mimeType: string;
-			videoFileName: string | null;
-			videoMimeType: string | null;
-			audioS3Path: string;
-			videoS3Path: string | null;
-			durationSeconds: number | null;
-			transcriptionStatus: DiaryVoiceMemoRow['transcriptionStatus'];
-			transcript: string | null;
-			transcriptLanguage: string | null;
-			transcriptionDurationSeconds: number | null;
-			transcriptionError: string | null;
-			processedAt: string | null;
-		}>
-	>();
+function getEntryRelations(db: DiaryReadDb, entryRows: DiaryEntryRow[]) {
+	const locationRows = db
+		.select()
+		.from(locations)
+		.where(
+			inArray(
+				locations.id,
+				entryRows.map(row => row.locationId),
+			),
+		)
+		.all();
+	const entryTagRows = db
+		.select()
+		.from(diaryEntryTags)
+		.where(
+			inArray(
+				diaryEntryTags.entryId,
+				entryRows.map(row => row.id),
+			),
+		)
+		.orderBy(asc(diaryEntryTags.entryId), asc(diaryEntryTags.tagId))
+		.all();
+	const tagIds = [...new Set(entryTagRows.map(row => row.tagId))];
+	const tagRows =
+		tagIds.length === 0 ? [] : db.select().from(tags).where(inArray(tags.id, tagIds)).all();
+	const tagsById = new Map(tagRows.map(row => [row.id, row]));
 	const tagsByEntryId = new Map<number, TagRow[]>();
 
-	for (const row of args.voiceMemoRows) {
-		const list = voiceMemosByEntryId.get(row.entryId) ?? [];
-		list.push({
-			id: row.id,
-			createdAt: row.createdAt,
-			mediaKind: row.mediaKind,
-			fileName: row.fileName,
-			mimeType: row.mimeType,
-			videoFileName: row.videoFileName,
-			videoMimeType: row.videoMimeType,
-			audioS3Path: row.audioS3Path,
-			videoS3Path: row.videoS3Path,
-			durationSeconds: row.durationSeconds,
-			transcriptionStatus: row.transcriptionStatus,
-			transcript: row.transcript,
-			transcriptLanguage: row.transcriptLanguage,
-			transcriptionDurationSeconds: row.transcriptionDurationSeconds,
-			transcriptionError: row.transcriptionError,
-			processedAt: row.processedAt,
-		});
-		voiceMemosByEntryId.set(row.entryId, list);
-	}
-
-	for (const row of args.entryTagRows) {
+	for (const row of entryTagRows) {
 		const tag = tagsById.get(row.tagId);
 		if (!tag) {
 			continue;
@@ -777,9 +718,36 @@ function buildDiaryPayload(args: {
 		list.push(tag);
 		tagsByEntryId.set(row.entryId, list);
 	}
+	for (const list of tagsByEntryId.values()) {
+		list.sort((left, right) => left.name.localeCompare(right.name));
+	}
+
+	return {
+		locationsById: new Map(locationRows.map(row => [row.id, row])),
+		tagsByEntryId,
+	};
+}
+
+function buildDiaryPayload(args: {
+	entryRows: DiaryEntryRow[];
+	voiceMemoRows: DiaryVoiceMemoRow[];
+	locationsById: Map<number, LocationRow>;
+	tagsByEntryId: Map<number, TagRow[]>;
+}) {
+	const voiceMemosByEntryId = new Map<
+		number,
+		Array<Omit<DiaryVoiceMemoRow, 'entryId' | 'audioSizeBytes' | 'videoSizeBytes'>>
+	>();
+
+	for (const row of args.voiceMemoRows) {
+		const { entryId, audioSizeBytes: _audio, videoSizeBytes: _video, ...memo } = row;
+		const list = voiceMemosByEntryId.get(entryId) ?? [];
+		list.push(memo);
+		voiceMemosByEntryId.set(entryId, list);
+	}
 
 	return args.entryRows.map(row => {
-		const location = locationsById.get(row.locationId);
+		const location = args.locationsById.get(row.locationId);
 		if (!location) {
 			throw new Error(`Diary entry ${row.id} is missing its location.`);
 		}
@@ -798,9 +766,7 @@ function buildDiaryPayload(args: {
 				city: location.city,
 				country: location.country,
 			},
-			tags: (tagsByEntryId.get(row.id) ?? []).sort((left, right) =>
-				left.name.localeCompare(right.name),
-			),
+			tags: args.tagsByEntryId.get(row.id) ?? [],
 			voiceMemos: voiceMemosByEntryId.get(row.id) ?? [],
 		};
 	});
@@ -824,69 +790,14 @@ function getDiaryRecords(db: DiaryReadDb, entryIds?: number[]) {
 		return [] satisfies DiaryRecord[];
 	}
 
-	const locationRows = db
-		.select()
-		.from(locations)
-		.where(
-			inArray(
-				locations.id,
-				entryRows.map(row => row.locationId),
-			),
-		)
-		.orderBy(asc(locations.id))
-		.all();
-
 	const voiceMemoRows = db
-		.select({
-			id: diaryVoiceMemos.id,
-			entryId: diaryVoiceMemos.entryId,
-			createdAt: diaryVoiceMemos.createdAt,
-			mediaKind: diaryVoiceMemos.mediaKind,
-			fileName: diaryVoiceMemos.fileName,
-			mimeType: diaryVoiceMemos.mimeType,
-			videoFileName: diaryVoiceMemos.videoFileName,
-			videoMimeType: diaryVoiceMemos.videoMimeType,
-			audioS3Path: diaryVoiceMemos.audioS3Path,
-			audioSizeBytes: diaryVoiceMemos.audioSizeBytes,
-			videoS3Path: diaryVoiceMemos.videoS3Path,
-			videoSizeBytes: diaryVoiceMemos.videoSizeBytes,
-			durationSeconds: diaryVoiceMemos.durationSeconds,
-			transcriptionStatus: diaryVoiceMemos.transcriptionStatus,
-			transcript: diaryVoiceMemos.transcript,
-			transcriptLanguage: diaryVoiceMemos.transcriptLanguage,
-			transcriptionDurationSeconds: diaryVoiceMemos.transcriptionDurationSeconds,
-			transcriptionError: diaryVoiceMemos.transcriptionError,
-			processedAt: diaryVoiceMemos.processedAt,
-		})
+		.select()
 		.from(diaryVoiceMemos)
 		.where(inArray(diaryVoiceMemos.entryId, resolvedEntryIds))
 		.orderBy(asc(diaryVoiceMemos.entryId), asc(diaryVoiceMemos.createdAt), asc(diaryVoiceMemos.id))
 		.all();
 
-	const entryTagRows = db
-		.select()
-		.from(diaryEntryTags)
-		.where(inArray(diaryEntryTags.entryId, resolvedEntryIds))
-		.orderBy(asc(diaryEntryTags.entryId), asc(diaryEntryTags.tagId))
-		.all();
-	const tagIds = [...new Set(entryTagRows.map(row => row.tagId))];
-	const tagRows =
-		tagIds.length === 0
-			? []
-			: db
-					.select()
-					.from(tags)
-					.where(inArray(tags.id, tagIds))
-					.orderBy(asc(tags.name), asc(tags.id))
-					.all();
-
-	return buildDiaryPayload({
-		entryRows,
-		locationRows,
-		voiceMemoRows,
-		entryTagRows,
-		tagRows,
-	});
+	return buildDiaryPayload({ entryRows, voiceMemoRows, ...getEntryRelations(db, entryRows) });
 }
 
 function getDiaryRecord(db: DiaryReadDb, entryId: number) {
@@ -906,56 +817,9 @@ function getPendingVoiceMemoRecords(db: DiaryReadDb) {
 		return [];
 	}
 
-	const entryRows = db
-		.select()
-		.from(diaryEntries)
-		.where(inArray(diaryEntries.id, entryIds))
-		.orderBy(desc(diaryEntries.createdAt), desc(diaryEntries.id))
-		.all();
+	const entryRows = db.select().from(diaryEntries).where(inArray(diaryEntries.id, entryIds)).all();
 	const entryRowsById = new Map(entryRows.map(row => [row.id, row]));
-
-	const locationRows = db
-		.select()
-		.from(locations)
-		.where(
-			inArray(
-				locations.id,
-				entryRows.map(row => row.locationId),
-			),
-		)
-		.orderBy(asc(locations.id))
-		.all();
-	const locationsById = new Map(locationRows.map(row => [row.id, row]));
-
-	const entryTagRows = db
-		.select()
-		.from(diaryEntryTags)
-		.where(inArray(diaryEntryTags.entryId, entryIds))
-		.orderBy(asc(diaryEntryTags.entryId), asc(diaryEntryTags.tagId))
-		.all();
-	const tagIds = [...new Set(entryTagRows.map(row => row.tagId))];
-	const tagRows =
-		tagIds.length === 0
-			? []
-			: db
-					.select()
-					.from(tags)
-					.where(inArray(tags.id, tagIds))
-					.orderBy(asc(tags.name), asc(tags.id))
-					.all();
-	const tagsById = new Map(tagRows.map(row => [row.id, row]));
-	const tagsByEntryId = new Map<number, TagRow[]>();
-
-	for (const row of entryTagRows) {
-		const tag = tagsById.get(row.tagId);
-		if (!tag) {
-			continue;
-		}
-
-		const list = tagsByEntryId.get(row.entryId) ?? [];
-		list.push(tag);
-		tagsByEntryId.set(row.entryId, list);
-	}
+	const { locationsById, tagsByEntryId } = getEntryRelations(db, entryRows);
 
 	return voiceMemoRows.map(row => {
 		const entry = entryRowsById.get(row.entryId);
@@ -989,9 +853,7 @@ function getPendingVoiceMemoRecords(db: DiaryReadDb) {
 			notes: entry.notes,
 			summary: entry.summary,
 			location,
-			tags: (tagsByEntryId.get(entry.id) ?? []).sort((left, right) =>
-				left.name.localeCompare(right.name),
-			),
+			tags: tagsByEntryId.get(entry.id) ?? [],
 		};
 	});
 }
