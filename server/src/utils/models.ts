@@ -22,12 +22,14 @@ export async function transcribeAudioWithElevenLabs(input: {
 	fileName: string;
 	mimeType: string;
 }) {
-	const audioData =
-		input.audioData instanceof ArrayBuffer ? input.audioData : copyToArrayBuffer(input.audioData);
 	const formData = new FormData();
 	formData.append('model_id', 'scribe_v2');
 	formData.append('language_code', 'eng');
-	formData.append('file', new Blob([audioData], { type: input.mimeType }), input.fileName);
+	formData.append(
+		'file',
+		new Blob([new Uint8Array(input.audioData)], { type: input.mimeType }),
+		input.fileName,
+	);
 
 	const response = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
 		method: 'POST',
@@ -43,12 +45,6 @@ export async function transcribeAudioWithElevenLabs(input: {
 	}
 
 	return elevenLabsSpeechToTextResponseSchema.parse(await response.json());
-}
-
-function copyToArrayBuffer(input: Uint8Array) {
-	const copy = new Uint8Array(input.byteLength);
-	copy.set(input);
-	return copy.buffer;
 }
 
 export default models;

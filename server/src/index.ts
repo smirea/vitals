@@ -60,11 +60,8 @@ type ServerRouteHandler = (
 ) => Response | undefined | Promise<Response | undefined>;
 
 function getCorsHeaders(req: Request) {
-	const origin = req.headers.get('origin');
-	const allowedOrigin = origin?.startsWith('http://localhost:') ? origin : '*';
-
 	return {
-		'Access-Control-Allow-Origin': allowedOrigin,
+		'Access-Control-Allow-Origin': '*',
 		'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
 		'Access-Control-Allow-Headers':
 			req.headers.get('access-control-request-headers') ?? 'content-type,authorization',

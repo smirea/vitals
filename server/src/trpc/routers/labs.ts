@@ -259,6 +259,27 @@ export function startLabProcessor() {
 	void processNextImport();
 }
 
+function markImportFailed(
+	db: ReturnType<typeof getDatabase>,
+	doc: Pick<LabDocumentRow, 'id' | 'retryCount'>,
+	message: string,
+) {
+	const newRetryCount = doc.retryCount + 1;
+	const fatal = newRetryCount >= 3;
+	console.error(`[labs] #${doc.id}: import failed (retry ${newRetryCount}/3) — ${message}`);
+	db.update(labDocuments)
+		.set({
+			status: 'failed',
+			statusText: fatal ? 'Fatal: max retries exceeded' : 'Import failed',
+			statusUpdatedAt: new Date().toISOString(),
+			failedAt: new Date().toISOString(),
+			lastError: message,
+			retryCount: newRetryCount,
+		})
+		.where(eq(labDocuments.id, doc.id))
+		.run();
+}
+
 async function processNextImport() {
 	const db = getDatabase();
 	const busy = db
@@ -297,21 +318,11 @@ async function processNextImport() {
 		const data = await new Response(s3BodyToReadableStream(object.Body)).arrayBuffer();
 		fs.writeFileSync(tmpPath, new Uint8Array(data));
 	} catch (error) {
-		const message = stripAnsi(error instanceof Error ? error.message : String(error)).trim();
-		const newRetryCount = next.retryCount + 1;
-		const fatal = newRetryCount >= 3;
-		console.error(`[labs] #${next.id}: import failed (retry ${newRetryCount}/3) — ${message}`);
-		db.update(labDocuments)
-			.set({
-				status: 'failed',
-				statusText: fatal ? 'Fatal: max retries exceeded' : 'Import failed',
-				statusUpdatedAt: new Date().toISOString(),
-				failedAt: new Date().toISOString(),
-				lastError: message,
-				retryCount: newRetryCount,
-			})
-			.where(eq(labDocuments.id, next.id))
-			.run();
+		markImportFailed(
+			db,
+			next,
+			stripAnsi(error instanceof Error ? error.message : String(error)).trim(),
+		);
 		void processNextImport();
 		return;
 	}
@@ -336,20 +347,7 @@ async function processNextImport() {
 		if (code !== 0) {
 			const raw = await new Response(proc.stderr).text();
 			const message = stripAnsi(raw).trim() || `Process exited with code ${code}`;
-			const newRetryCount = next.retryCount + 1;
-			const fatal = newRetryCount >= 3;
-			console.error(`[labs] #${next.id}: import failed (retry ${newRetryCount}/3) — ${message}`);
-			db.update(labDocuments)
-				.set({
-					status: 'failed',
-					statusText: fatal ? 'Fatal: max retries exceeded' : 'Import failed',
-					statusUpdatedAt: new Date().toISOString(),
-					failedAt: new Date().toISOString(),
-					lastError: message,
-					retryCount: newRetryCount,
-				})
-				.where(eq(labDocuments.id, next.id))
-				.run();
+			markImportFailed(db, next, message);
 		}
 		void processNextImport();
 	});

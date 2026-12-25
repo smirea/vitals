@@ -2,7 +2,6 @@ import {
 	and,
 	asc,
 	count,
-	count as countAll,
 	desc,
 	eq,
 	getTableColumns,
@@ -80,9 +79,6 @@ function getColumnValueSchema(column: AnyColumn): z.ZodTypeAny {
 			return z.number().finite();
 		case 'boolean':
 			return z.boolean();
-		case 'string':
-		case 'date':
-			return z.string();
 		default:
 			return z.string();
 	}
@@ -356,19 +352,9 @@ function createTableAccessRouter<TTable extends AnySQLiteTable>(table: TTable) {
 				throw new Error('deleteMany requires at least one where condition.');
 			}
 
-			const deletedCount =
-				ctx.db
-					.select({
-						value: countAll(),
-					})
-					.from(table)
-					.where(whereClause)
-					.get()?.value ?? 0;
-
-			ctx.db.delete(table).where(whereClause).run();
-
 			return {
-				deletedCount,
+				deletedCount: (ctx.db.delete(table).where(whereClause).returning().all() as unknown[])
+					.length,
 			};
 		}),
 		updateMany: publicProcedure.input(updateSchema).mutation(({ ctx, input }) => {
@@ -377,29 +363,15 @@ function createTableAccessRouter<TTable extends AnySQLiteTable>(table: TTable) {
 				throw new Error('updateMany requires at least one where condition.');
 			}
 
-			const updatedCount =
-				ctx.db
-					.select({
-						value: countAll(),
-					})
-					.from(table)
-					.where(whereClause)
-					.get()?.value ?? 0;
-
-			if (updatedCount === 0) {
-				return {
-					updatedCount: 0,
-				};
-			}
-
-			ctx.db
+			const updated = ctx.db
 				.update(table)
 				.set(input.values as Record<string, unknown>)
 				.where(whereClause)
-				.run();
+				.returning()
+				.all() as unknown[];
 
 			return {
-				updatedCount,
+				updatedCount: updated.length,
 			};
 		}),
 	});
