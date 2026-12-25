@@ -17,7 +17,6 @@ function applyAutocompleteBlock(element: Element) {
 		element instanceof HTMLTextAreaElement ||
 		element instanceof HTMLSelectElement
 	) {
-		element.autocomplete = 'off';
 		element.setAttribute('autocomplete', 'off');
 		element.setAttribute('data-1p-ignore', 'true');
 		element.setAttribute('data-lpignore', 'true');

@@ -501,17 +501,6 @@ function formatGroupedSourceLabel(documentCount: number, date: string) {
 		: `${documentCount} Labs from ${prettyDate}`;
 }
 
-export function getDateBounds(sources: SourceColumn[]): { min: string; max: string } {
-	if (sources.length === 0) return { min: '', max: '' };
-	const sortedDates = sources
-		.map(item => item.date)
-		.sort((left, right) => left.localeCompare(right));
-	return {
-		min: sortedDates[0] ?? '',
-		max: sortedDates[sortedDates.length - 1] ?? '',
-	};
-}
-
 export function getVisibleSources({
 	sources,
 	dateRangeStart,
@@ -688,25 +677,6 @@ export function getRowsWithVisibleData({
 	);
 }
 
-function getVisibleSourceIndicesWithData({
-	filteredMeasurementRows,
-	visibleSources,
-}: {
-	filteredMeasurementRows: VitalsRowModel[];
-	visibleSources: SourceColumn[];
-}): Set<number> {
-	const sourceIndices = new Set<number>();
-	for (const row of filteredMeasurementRows) {
-		for (const source of visibleSources) {
-			const cell = row.valuesBySourceIndex[source.index];
-			if (hasCellDisplayValue(cell)) {
-				sourceIndices.add(source.index);
-			}
-		}
-	}
-	return sourceIndices;
-}
-
 export function getTableSources({
 	filteredMeasurementRows,
 	visibleSources,
@@ -714,12 +684,9 @@ export function getTableSources({
 	filteredMeasurementRows: VitalsRowModel[];
 	visibleSources: SourceColumn[];
 }): SourceColumn[] {
-	const visibleSourceIndicesWithData = getVisibleSourceIndicesWithData({
-		filteredMeasurementRows,
-		visibleSources,
-	});
-
-	return visibleSources.filter(source => visibleSourceIndicesWithData.has(source.index));
+	return visibleSources.filter(source =>
+		filteredMeasurementRows.some(row => hasCellDisplayValue(row.valuesBySourceIndex[source.index])),
+	);
 }
 
 export function getTableRows({

@@ -36,13 +36,13 @@ import {
 	VitalsControls,
 	VitalsTable,
 } from './labs/_components';
+import { readAsBase64 } from '../utils/files';
 import {
 	getAllMeasurementRows,
 	getCategoryOverviewByLatestAcrossAllLabs,
 	getCategorySelectionByName,
 	getChartSeries,
 	getChartSources,
-	getDateBounds,
 	getFilteredMeasurementRows,
 	getMeasurementKeysByCategory,
 	getMeasurementOverviewByKey,
@@ -296,28 +296,26 @@ function LabsPage() {
 			),
 		[sources],
 	);
-	const dateBounds = useMemo(() => getDateBounds(sources), [sources]);
 
 	const { dateRangeStart, dateRangeEnd } = useMemo(() => {
 		if (availableDates.length === 0) {
 			return { dateRangeStart: '', dateRangeEnd: '' };
 		}
 
+		// availableDates is sorted, so its ends are the bounds
+		const min = availableDates[0] ?? '';
+		const max = availableDates[availableDates.length - 1] ?? '';
 		const clampToAvailable = (raw: string, fallback: string) => {
-			if (!raw || !dateBounds.min || !dateBounds.max) return fallback;
-			const clamped =
-				raw < dateBounds.min ? dateBounds.min : raw > dateBounds.max ? dateBounds.max : raw;
+			if (!raw || !min || !max) return fallback;
+			const clamped = raw < min ? min : raw > max ? max : raw;
 			return availableDates.includes(clamped) ? clamped : fallback;
 		};
 
 		return {
-			dateRangeStart: clampToAvailable(rawDateRangeStart, availableDates[0] ?? ''),
-			dateRangeEnd: clampToAvailable(
-				rawDateRangeEnd,
-				availableDates[availableDates.length - 1] ?? '',
-			),
+			dateRangeStart: clampToAvailable(rawDateRangeStart, min),
+			dateRangeEnd: clampToAvailable(rawDateRangeEnd, max),
 		};
-	}, [availableDates, dateBounds.min, dateBounds.max, rawDateRangeStart, rawDateRangeEnd]);
+	}, [availableDates, rawDateRangeStart, rawDateRangeEnd]);
 
 	const visibleSources = useMemo(
 		() =>
@@ -394,20 +392,14 @@ function LabsPage() {
 		[baseTableSources, rowsWithVisibleData],
 	);
 
-	const effectiveSourceFilters = useMemo(() => {
-		const availableSourceIds = new Set(baseTableSources.map(source => source.id));
-		const pruned = sourceFilters.filter(f => availableSourceIds.has(f.sourceId));
-		return pruned.length === sourceFilters.length ? sourceFilters : pruned;
-	}, [baseTableSources, sourceFilters]);
-
 	const tableMeasurementRows = useMemo(
 		() =>
 			getRowsMatchingSourceFilters({
 				filteredMeasurementRows: baseTableMeasurementRows,
 				tableSources: baseTableSources,
-				sourceFilters: effectiveSourceFilters,
+				sourceFilters,
 			}),
-		[baseTableMeasurementRows, baseTableSources, effectiveSourceFilters],
+		[baseTableMeasurementRows, baseTableSources, sourceFilters],
 	);
 
 	const effectiveSelectedRowKeys = useMemo(() => {
@@ -732,7 +724,7 @@ function LabsPage() {
 					selectedFiles.map(async file => ({
 						fileName: file.name,
 						mimeType: file.type || 'application/pdf',
-						dataBase64: await readFileAsBase64(file),
+						dataBase64: await readAsBase64(file, file.name),
 					})),
 				),
 			});
@@ -834,56 +826,50 @@ function LabsPage() {
 		});
 	}, []);
 
+	const selectedGroupableDocuments = useMemo(
+		() =>
+			importDocuments.filter(document => effectiveSelectedImportDocumentIds.includes(document.id)),
+		[importDocuments, effectiveSelectedImportDocumentIds],
+	);
+
+	const setDocumentGroup = useCallback(
+		async (documentIds: number[], group: string | null) => {
+			await updateDocumentsMutation.mutateAsync({
+				where: [
+					{
+						column: 'id',
+						operator: 'in',
+						value: documentIds,
+					},
+				],
+				values: {
+					group,
+				},
+			});
+		},
+		[updateDocumentsMutation],
+	);
+
 	const onGroupDocuments = useCallback(async () => {
-		const documentIds = importDocuments
-			.filter(document => effectiveSelectedImportDocumentIds.includes(document.id))
-			.map(document => document.id);
+		const documentIds = selectedGroupableDocuments.map(document => document.id);
 		if (documentIds.length < 2) {
 			return;
 		}
 
-		await updateDocumentsMutation.mutateAsync({
-			where: [
-				{
-					column: 'id',
-					operator: 'in',
-					value: documentIds,
-				},
-			],
-			values: {
-				group: buildLabsDocumentGroupId(),
-			},
-		});
-	}, [importDocuments, effectiveSelectedImportDocumentIds, updateDocumentsMutation]);
+		await setDocumentGroup(documentIds, buildLabsDocumentGroupId());
+	}, [selectedGroupableDocuments, setDocumentGroup]);
 
 	const onClearDocumentGroup = useCallback(async () => {
-		const documentIds = importDocuments
-			.filter(document => effectiveSelectedImportDocumentIds.includes(document.id))
+		const documentIds = selectedGroupableDocuments
 			.filter(document => Boolean(document.group))
 			.map(document => document.id);
 		if (documentIds.length === 0) {
 			return;
 		}
 
-		await updateDocumentsMutation.mutateAsync({
-			where: [
-				{
-					column: 'id',
-					operator: 'in',
-					value: documentIds,
-				},
-			],
-			values: {
-				group: null,
-			},
-		});
-	}, [importDocuments, effectiveSelectedImportDocumentIds, updateDocumentsMutation]);
+		await setDocumentGroup(documentIds, null);
+	}, [selectedGroupableDocuments, setDocumentGroup]);
 
-	const selectedGroupableDocuments = useMemo(
-		() =>
-			importDocuments.filter(document => effectiveSelectedImportDocumentIds.includes(document.id)),
-		[importDocuments, effectiveSelectedImportDocumentIds],
-	);
 	const hasSelectedDocumentGroup = selectedGroupableDocuments.some(document =>
 		Boolean(document.group),
 	);
@@ -1121,7 +1107,7 @@ function LabsPage() {
 			<VitalsTable
 				rows={tableRows}
 				tableSources={baseTableSources}
-				sourceFilters={effectiveSourceFilters}
+				sourceFilters={sourceFilters}
 				sourceCountsBySourceId={sourceCountsBySourceId}
 				selectedRowKeySet={selectedRowKeySet}
 				categorySelectionByName={categorySelectionByName}
@@ -1148,7 +1134,6 @@ function LabsPage() {
 		<Splitter
 			style={{ height: Math.max(viewport.height - 96, 680) }}
 			styles={{
-				root: { height: Math.max(viewport.height - 96, 680) },
 				panel: { overflow: 'hidden' },
 				dragger: {
 					default: { background: token.colorFillSecondary },
@@ -1422,33 +1407,6 @@ function useViewport() {
 	}, []);
 
 	return size;
-}
-
-function readFileAsBase64(file: File): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-
-		reader.onerror = () => {
-			reject(new Error(`Failed to read ${file.name}.`));
-		};
-
-		reader.onload = () => {
-			if (typeof reader.result !== 'string') {
-				reject(new Error(`Failed to read ${file.name}.`));
-				return;
-			}
-
-			const [, dataBase64] = reader.result.split(',', 2);
-			if (!dataBase64) {
-				reject(new Error(`Failed to encode ${file.name}.`));
-				return;
-			}
-
-			resolve(dataBase64);
-		};
-
-		reader.readAsDataURL(file);
-	});
 }
 
 function ElapsedTime({ since }: { since: string }) {

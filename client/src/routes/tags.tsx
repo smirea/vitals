@@ -13,11 +13,11 @@ import {
 	message,
 } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { formatDistanceToNow, parseISO } from 'date-fns';
 import { useState } from 'react';
 
 import type { TagRecord } from '../utils/api';
 import { PageNav } from '../components/PageNav';
+import { formatRelativeDate } from '../utils/dates';
 import { useTRPC } from '../utils/trpc';
 import { TAG_COLOR_PRESETS } from '../../../shared/constants.ts';
 
@@ -102,13 +102,7 @@ function TagsRouteComponent() {
 			key: 'tag',
 			render: (_: unknown, row: TagRecord) => (
 				<Space direction='vertical' size={2}>
-					<Tag
-						color={row.color}
-						style={{ cursor: 'pointer' }}
-						onClick={() => {
-							handleEditTag(row);
-						}}
-					>
+					<Tag color={row.color} style={{ cursor: 'pointer' }}>
 						{row.name}
 					</Tag>
 					{row.note ? <Typography.Text type='secondary'>{row.note}</Typography.Text> : null}
@@ -121,7 +115,7 @@ function TagsRouteComponent() {
 			key: 'createdDate',
 			render: (createdDate: string) => (
 				<Space direction='vertical' size={0}>
-					<Typography.Text>{formatCreatedDate(createdDate)}</Typography.Text>
+					<Typography.Text>{formatRelativeDate(createdDate)}</Typography.Text>
 					<Typography.Text type='secondary'>{createdDate}</Typography.Text>
 				</Space>
 			),
@@ -235,12 +229,4 @@ function TagsRouteComponent() {
 			</div>
 		</main>
 	);
-}
-
-function formatCreatedDate(value: string) {
-	try {
-		return formatDistanceToNow(parseISO(value), { addSuffix: true });
-	} catch {
-		return value;
-	}
 }

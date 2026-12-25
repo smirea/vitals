@@ -1220,60 +1220,44 @@ export const TrendChart = memo(function TrendChart({
 										overflowY: isMobile ? 'auto' : undefined,
 									}}
 								/>
-								{visibleSeries.map(item => (
-									<Line
-										key={item.id}
-										type='linear'
-										dataKey={item.chartKey}
-										name={item.unitLabel ? `${item.label} (${item.unitLabel})` : item.label}
-										stroke={item.color}
-										strokeWidth={2.2}
-										connectNulls
-										isAnimationActive={false}
-										dot={props => {
-											const { cx, cy, payload } = props as {
-												cx?: number;
-												cy?: number;
-												payload?: TrendChartDatum;
-											};
-											if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
-												return null;
-											}
-											const isOutOfRange = Boolean(payload?.[`${item.chartKey}__out`]);
-											return (
-												<circle
-													cx={cx}
-													cy={cy}
-													r={4}
-													fill={isOutOfRange ? token.colorError : item.color}
-													stroke={token.colorBgContainer}
-													strokeWidth={1.6}
-												/>
-											);
-										}}
-										activeDot={props => {
-											const { cx, cy, payload } = props as {
-												cx?: number;
-												cy?: number;
-												payload?: TrendChartDatum;
-											};
-											if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
-												return null;
-											}
-											const isOutOfRange = Boolean(payload?.[`${item.chartKey}__out`]);
-											return (
-												<circle
-													cx={cx}
-													cy={cy}
-													r={5}
-													fill={isOutOfRange ? token.colorError : item.color}
-													stroke={token.colorText}
-													strokeWidth={1.6}
-												/>
-											);
-										}}
-									/>
-								))}
+								{visibleSeries.map(item => {
+									const renderDot = (r: number, stroke: string) => (props: unknown) => {
+										const { cx, cy, payload } = props as {
+											cx?: number;
+											cy?: number;
+											payload?: TrendChartDatum;
+										};
+										if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+											return null;
+										}
+										const isOutOfRange = Boolean(payload?.[`${item.chartKey}__out`]);
+										return (
+											<circle
+												cx={cx}
+												cy={cy}
+												r={r}
+												fill={isOutOfRange ? token.colorError : item.color}
+												stroke={stroke}
+												strokeWidth={1.6}
+											/>
+										);
+									};
+
+									return (
+										<Line
+											key={item.id}
+											type='linear'
+											dataKey={item.chartKey}
+											name={item.unitLabel ? `${item.label} (${item.unitLabel})` : item.label}
+											stroke={item.color}
+											strokeWidth={2.2}
+											connectNulls
+											isAnimationActive={false}
+											dot={renderDot(4, token.colorBgContainer)}
+											activeDot={renderDot(5, token.colorText)}
+										/>
+									);
+								})}
 							</LineChart>
 						</ResponsiveContainer>
 					) : (
@@ -1475,73 +1459,74 @@ const SelectionCheckbox = memo(function SelectionCheckbox({
 	);
 });
 
-const MeasurementValueCell = memo(
-	function MeasurementValueCell({ cell }: { cell: MeasurementCell | undefined }) {
-		const { token } = antdTheme.useToken();
+const MeasurementValueCell = memo(function MeasurementValueCell({
+	cell,
+}: {
+	cell: MeasurementCell | undefined;
+}) {
+	const { token } = antdTheme.useToken();
 
-		if (!cell) {
-			return <span style={{ color: token.colorTextTertiary }}>--</span>;
-		}
+	if (!cell) {
+		return <span style={{ color: token.colorTextTertiary }}>--</span>;
+	}
 
-		const rangeVisualization = cell.rangeVisualization;
-		const hasBand =
-			rangeVisualization?.minPosition !== null && rangeVisualization?.maxPosition !== null;
+	const rangeVisualization = cell.rangeVisualization;
+	const hasBand =
+		rangeVisualization?.minPosition !== null && rangeVisualization?.maxPosition !== null;
 
-		return (
-			<div className='vitals-cell-value'>
-				<div
-					style={{
-						minHeight: 18,
-						display: 'flex',
-						alignItems: 'flex-start',
-						gap: 8,
-						justifyContent: 'space-between',
-					}}
-				>
-					<span>{cell.display}</span>
-					{cell.flag && cell.flag !== 'normal' ? (
-						<span
-							className={`vitals-flag ${cell.flag === 'high' || cell.flag === 'critical' ? 'vitals-flag-danger' : 'vitals-flag-warning'}`}
-							style={{ marginLeft: 'auto', flexShrink: 0 }}
-						>
-							{cell.flag}
-						</span>
-					) : null}
-				</div>
-				{rangeVisualization ? (
-					<div className='vitals-range-track'>
-						{hasBand ? (
-							<span
-								className='vitals-range-band'
-								style={{
-									left: `${cell.rangeBandLeft}%`,
-									width: `${cell.rangeBandWidth}%`,
-								}}
-							/>
-						) : null}
-						{rangeVisualization.minPosition !== null ? (
-							<span
-								className='vitals-range-marker'
-								style={{ left: `${rangeVisualization.minPosition}%` }}
-							/>
-						) : null}
-						{rangeVisualization.maxPosition !== null ? (
-							<span
-								className='vitals-range-marker'
-								style={{ left: `${rangeVisualization.maxPosition}%` }}
-							/>
-						) : null}
-						<span
-							className='vitals-value-marker'
-							style={{ left: `${rangeVisualization.valuePosition}%` }}
-						/>
-					</div>
+	return (
+		<div className='vitals-cell-value'>
+			<div
+				style={{
+					minHeight: 18,
+					display: 'flex',
+					alignItems: 'flex-start',
+					gap: 8,
+					justifyContent: 'space-between',
+				}}
+			>
+				<span>{cell.display}</span>
+				{cell.flag && cell.flag !== 'normal' ? (
+					<span
+						className={`vitals-flag ${cell.flag === 'high' || cell.flag === 'critical' ? 'vitals-flag-danger' : 'vitals-flag-warning'}`}
+						style={{ marginLeft: 'auto', flexShrink: 0 }}
+					>
+						{cell.flag}
+					</span>
 				) : null}
 			</div>
-		);
-	},
-	(prev, next) => prev.cell === next.cell,
-);
+			{rangeVisualization ? (
+				<div className='vitals-range-track'>
+					{hasBand ? (
+						<span
+							className='vitals-range-band'
+							style={{
+								left: `${cell.rangeBandLeft}%`,
+								width: `${cell.rangeBandWidth}%`,
+							}}
+						/>
+					) : null}
+					{rangeVisualization.minPosition !== null ? (
+						<span
+							className='vitals-range-marker'
+							style={{ left: `${rangeVisualization.minPosition}%` }}
+						/>
+					) : null}
+					{rangeVisualization.maxPosition !== null ? (
+						<span
+							className='vitals-range-marker'
+							style={{ left: `${rangeVisualization.maxPosition}%` }}
+						/>
+					) : null}
+					<span
+						className='vitals-value-marker'
+						style={{ left: `${rangeVisualization.valuePosition}%` }}
+					/>
+				</div>
+			) : null}
+		</div>
+	);
+});
 
 type MeasurementRowProps = {
 	row: VitalsRowModel;
@@ -1555,138 +1540,126 @@ type MeasurementRowProps = {
 	onOpenSourceDocument: (documentId: number, measurementKey?: string) => void;
 };
 
-const MeasurementRow = memo(
-	function MeasurementRow({
-		row,
-		tableSources,
-		highlightedSourceIdSet,
-		selected,
-		starred,
-		overview,
-		onToggleRow,
-		onToggleStar,
-		onOpenSourceDocument,
-	}: MeasurementRowProps) {
-		const { token } = antdTheme.useToken();
-		const hasAnyCounter = overview.inRange > 0 || overview.outOfRange > 0;
-		const referenceCaption =
-			row.valuesBySourceIndex.find(cell => cell?.rangeCaption)?.rangeCaption ?? null;
+const MeasurementRow = memo(function MeasurementRow({
+	row,
+	tableSources,
+	highlightedSourceIdSet,
+	selected,
+	starred,
+	overview,
+	onToggleRow,
+	onToggleStar,
+	onOpenSourceDocument,
+}: MeasurementRowProps) {
+	const { token } = antdTheme.useToken();
+	const hasAnyCounter = overview.inRange > 0 || overview.outOfRange > 0;
+	const referenceCaption =
+		row.valuesBySourceIndex.find(cell => cell?.rangeCaption)?.rangeCaption ?? null;
 
-		return (
-			<tr className={selected ? 'vitals-row-selected' : ''}>
-				<td className='vitals-cell vitals-col-select'>
-					<SelectionCheckbox
-						checked={selected}
-						onChange={checked => onToggleRow(row.key, checked)}
-						ariaLabel={`Select ${row.measurement}`}
-					/>
-				</td>
-				<td className='vitals-cell vitals-col-measurement'>
-					<div style={{ display: 'flex', minWidth: 0, alignItems: 'flex-start', gap: 6 }}>
-						<button
-							type='button'
-							aria-pressed={starred}
-							aria-label={starred ? `Unstar ${row.measurement}` : `Star ${row.measurement}`}
-							onMouseDown={event => event.preventDefault()}
-							onClick={() => onToggleStar(row.key)}
-							style={{
-								borderColor: 'transparent',
-								background: 'transparent',
-								color: starred ? token.colorWarning : token.colorTextTertiary,
-							}}
-						>
-							<Star size={14} weight={starred ? 'fill' : 'regular'} />
-						</button>
-						<span
-							style={{
-								minWidth: 0,
-								lineHeight: 1.35,
-								overflowWrap: 'break-word',
-								whiteSpace: 'normal',
-								fontWeight: starred ? 600 : undefined,
-							}}
-						>
-							<span style={{ display: 'block' }}>{row.measurement}</span>
-							{referenceCaption ? (
-								<span className='vitals-range-caption'>{referenceCaption}</span>
-							) : null}
-						</span>
-					</div>
-				</td>
-				<td className='vitals-cell vitals-col-overview'>
-					<div
-						style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}
-					>
-						{hasAnyCounter ? (
-							<>
-								{overview.inRange > 0 ? (
-									<span
-										style={{
-											display: 'inline-flex',
-											alignItems: 'center',
-											gap: 4,
-											color: token.colorSuccess,
-											fontSize: 11,
-											lineHeight: 1,
-										}}
-										title={`${overview.inRange} in range`}
-									>
-										<CheckCircle size={13} weight='fill' />
-										<span style={{ color: token.colorText, fontWeight: 600 }}>
-											{overview.inRange}
-										</span>
-									</span>
-								) : null}
-								{overview.outOfRange > 0 ? (
-									<span
-										style={{
-											display: 'inline-flex',
-											alignItems: 'center',
-											gap: 4,
-											color: token.colorError,
-											fontSize: 11,
-											lineHeight: 1,
-										}}
-										title={`${overview.outOfRange} out of range`}
-									>
-										<WarningCircle size={13} weight='fill' />
-										<span style={{ color: token.colorText, fontWeight: 600 }}>
-											{overview.outOfRange}
-										</span>
-									</span>
-								) : null}
-							</>
-						) : (
-							<span style={{ color: token.colorTextTertiary }}>--</span>
-						)}
-					</div>
-				</td>
-				{tableSources.map(source => (
-					<td
-						key={`${row.key}-${source.id}`}
-						className={`vitals-cell ${highlightedSourceIdSet.has(source.id) ? `vitals-source-filter-active vitals-source-filter-active-${highlightedSourceIdSet.get(source.id)}` : ''} ${hasCellDisplayValue(row.valuesBySourceIndex[source.index]) ? 'vitals-cell-interactive' : ''}`}
-						onClick={() => {
-							const documentId = row.valuesBySourceIndex[source.index]?.documentId;
-							if (documentId) {
-								onOpenSourceDocument(documentId, row.key);
-							}
+	return (
+		<tr className={selected ? 'vitals-row-selected' : ''}>
+			<td className='vitals-cell vitals-col-select'>
+				<SelectionCheckbox
+					checked={selected}
+					onChange={checked => onToggleRow(row.key, checked)}
+					ariaLabel={`Select ${row.measurement}`}
+				/>
+			</td>
+			<td className='vitals-cell vitals-col-measurement'>
+				<div style={{ display: 'flex', minWidth: 0, alignItems: 'flex-start', gap: 6 }}>
+					<button
+						type='button'
+						aria-pressed={starred}
+						aria-label={starred ? `Unstar ${row.measurement}` : `Star ${row.measurement}`}
+						onMouseDown={event => event.preventDefault()}
+						onClick={() => onToggleStar(row.key)}
+						style={{
+							borderColor: 'transparent',
+							background: 'transparent',
+							color: starred ? token.colorWarning : token.colorTextTertiary,
 						}}
 					>
-						<MeasurementValueCell cell={row.valuesBySourceIndex[source.index]} />
-					</td>
-				))}
-			</tr>
-		);
-	},
-	(prev, next) =>
-		prev.row === next.row &&
-		prev.tableSources === next.tableSources &&
-		prev.highlightedSourceIdSet === next.highlightedSourceIdSet &&
-		prev.selected === next.selected &&
-		prev.starred === next.starred &&
-		prev.overview === next.overview &&
-		prev.onOpenSourceDocument === next.onOpenSourceDocument,
-);
+						<Star size={14} weight={starred ? 'fill' : 'regular'} />
+					</button>
+					<span
+						style={{
+							minWidth: 0,
+							lineHeight: 1.35,
+							overflowWrap: 'break-word',
+							whiteSpace: 'normal',
+							fontWeight: starred ? 600 : undefined,
+						}}
+					>
+						<span style={{ display: 'block' }}>{row.measurement}</span>
+						{referenceCaption ? (
+							<span className='vitals-range-caption'>{referenceCaption}</span>
+						) : null}
+					</span>
+				</div>
+			</td>
+			<td className='vitals-cell vitals-col-overview'>
+				<div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+					{hasAnyCounter ? (
+						<>
+							{overview.inRange > 0 ? (
+								<span
+									style={{
+										display: 'inline-flex',
+										alignItems: 'center',
+										gap: 4,
+										color: token.colorSuccess,
+										fontSize: 11,
+										lineHeight: 1,
+									}}
+									title={`${overview.inRange} in range`}
+								>
+									<CheckCircle size={13} weight='fill' />
+									<span style={{ color: token.colorText, fontWeight: 600 }}>
+										{overview.inRange}
+									</span>
+								</span>
+							) : null}
+							{overview.outOfRange > 0 ? (
+								<span
+									style={{
+										display: 'inline-flex',
+										alignItems: 'center',
+										gap: 4,
+										color: token.colorError,
+										fontSize: 11,
+										lineHeight: 1,
+									}}
+									title={`${overview.outOfRange} out of range`}
+								>
+									<WarningCircle size={13} weight='fill' />
+									<span style={{ color: token.colorText, fontWeight: 600 }}>
+										{overview.outOfRange}
+									</span>
+								</span>
+							) : null}
+						</>
+					) : (
+						<span style={{ color: token.colorTextTertiary }}>--</span>
+					)}
+				</div>
+			</td>
+			{tableSources.map(source => (
+				<td
+					key={`${row.key}-${source.id}`}
+					className={`vitals-cell ${highlightedSourceIdSet.has(source.id) ? `vitals-source-filter-active vitals-source-filter-active-${highlightedSourceIdSet.get(source.id)}` : ''} ${hasCellDisplayValue(row.valuesBySourceIndex[source.index]) ? 'vitals-cell-interactive' : ''}`}
+					onClick={() => {
+						const documentId = row.valuesBySourceIndex[source.index]?.documentId;
+						if (documentId) {
+							onOpenSourceDocument(documentId, row.key);
+						}
+					}}
+				>
+					<MeasurementValueCell cell={row.valuesBySourceIndex[source.index]} />
+				</td>
+			))}
+		</tr>
+	);
+});
 
 type CategoryRowProps = {
 	row: VitalsCategoryRow;

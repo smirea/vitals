@@ -10,6 +10,9 @@ import {
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
+import { formatRelativeDate } from '../utils/dates';
+import { safeJsonStringify, serializeError } from '../utils/errors';
+import { readAsDataUrl } from '../utils/files';
 import {
 	Alert,
 	AutoComplete,
@@ -39,7 +42,6 @@ import {
 } from 'antd';
 import type { FormInstance, TableColumnsType } from 'antd';
 import type { UploadChangeParam, UploadFile, UploadProps } from 'antd/es/upload/interface';
-import { formatDistanceToNow, parseISO } from 'date-fns';
 import dayjs from 'dayjs';
 import type { Key } from 'react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -557,7 +559,7 @@ function PillsRouteComponent() {
 					return {
 						uid: file.uid,
 						fileName: originalFile.name,
-						dataUrl: await readFileAsDataUrl(originalFile),
+						dataUrl: await readAsDataUrl(originalFile, originalFile.name),
 						id:
 							typeof file.uid === 'string' && file.uid.startsWith('saved-')
 								? Number(file.uid.replace('saved-', '')) || undefined
@@ -824,25 +826,44 @@ function PillsRouteComponent() {
 		);
 	}
 
-	const activeColumns: TableColumnsType<ActivePillRow> = useMemo(
-		() => [
+	function getComponentsCellProps(pill: PillRecord, expandKey: string) {
+		return pill.components.length > 0
+			? {
+					onClick: () => {
+						toggleExpandedComponentsRow(expandKey);
+					},
+					style: { cursor: 'pointer' },
+				}
+			: {};
+	}
+
+	function getScheduledColumns<TRow extends { pill: PillRecord }>({
+		getPeriod,
+		startColumn,
+		expandKeyPrefix,
+	}: {
+		getPeriod: (row: TRow) => PillPeriod;
+		startColumn: { title: string; key: string };
+		expandKeyPrefix: string;
+	}): TableColumnsType<TRow> {
+		return [
 			{
 				title: 'Pill',
 				key: 'name',
 				width: 360,
-				render: (_: unknown, row: ActivePillRow) =>
+				render: (_: unknown, row: TRow) =>
 					renderPillNameCell(
 						row.pill,
-						row.activePeriod.tags.map(tag => tag.name),
+						getPeriod(row).tags.map(tag => tag.name),
 					),
 			},
 			{
 				title: 'Amount',
 				key: 'amount',
-				render: (_: unknown, row: ActivePillRow) => (
+				render: (_: unknown, row: TRow) => (
 					<Typography.Text>
 						{formatServing(
-							multiplyServingValue(row.pill.value, row.activePeriod.count),
+							multiplyServingValue(row.pill.value, getPeriod(row).count),
 							row.pill.unit,
 						)}
 					</Typography.Text>
@@ -851,100 +872,48 @@ function PillsRouteComponent() {
 			{
 				title: 'Frequency',
 				key: 'frequency',
-				render: (_: unknown, row: ActivePillRow) => (
-					<Typography.Text>{formatPillSchedule(row.activePeriod)}</Typography.Text>
+				render: (_: unknown, row: TRow) => (
+					<Typography.Text>{formatPillSchedule(getPeriod(row))}</Typography.Text>
 				),
 			},
 			{
-				title: 'Started',
-				key: 'started',
-				render: (_: unknown, row: ActivePillRow) => (
-					<Typography.Text>{formatRelativeDate(row.activePeriod.startDate)}</Typography.Text>
+				...startColumn,
+				render: (_: unknown, row: TRow) => (
+					<Typography.Text>{formatRelativeDate(getPeriod(row).startDate)}</Typography.Text>
 				),
 			},
 			{
 				title: 'Components',
 				key: 'components',
-				render: (_: unknown, row: ActivePillRow) =>
-					renderComponents(row.pill.components, row.activePeriod.count),
-				onCell: row =>
-					row.pill.components.length > 0
-						? {
-								onClick: () => {
-									toggleExpandedComponentsRow(String(row.pill.id));
-								},
-								style: { cursor: 'pointer' },
-							}
-						: {},
+				render: (_: unknown, row: TRow) =>
+					renderComponents(row.pill.components, getPeriod(row).count),
+				onCell: row => getComponentsCellProps(row.pill, `${expandKeyPrefix}${row.pill.id}`),
 			},
 			{
 				title: 'Images',
 				key: 'images',
-				render: (_: unknown, row: ActivePillRow) => renderImages(row.pill.images),
+				render: (_: unknown, row: TRow) => renderImages(row.pill.images),
 			},
-		],
+		];
+	}
+
+	const activeColumns = useMemo(
+		() =>
+			getScheduledColumns<ActivePillRow>({
+				getPeriod: row => row.activePeriod,
+				startColumn: { title: 'Started', key: 'started' },
+				expandKeyPrefix: '',
+			}),
 		[availableTags, openExistingPillDrawer, toggleExpandedComponentsRow],
 	);
 
-	const futureColumns: TableColumnsType<FuturePillRow> = useMemo(
-		() => [
-			{
-				title: 'Pill',
-				key: 'name',
-				width: 360,
-				render: (_: unknown, row: FuturePillRow) =>
-					renderPillNameCell(
-						row.pill,
-						row.futurePeriod.tags.map(tag => tag.name),
-					),
-			},
-			{
-				title: 'Amount',
-				key: 'amount',
-				render: (_: unknown, row: FuturePillRow) => (
-					<Typography.Text>
-						{formatServing(
-							multiplyServingValue(row.pill.value, row.futurePeriod.count),
-							row.pill.unit,
-						)}
-					</Typography.Text>
-				),
-			},
-			{
-				title: 'Frequency',
-				key: 'frequency',
-				render: (_: unknown, row: FuturePillRow) => (
-					<Typography.Text>{formatPillSchedule(row.futurePeriod)}</Typography.Text>
-				),
-			},
-			{
-				title: 'Starts',
-				key: 'starts',
-				render: (_: unknown, row: FuturePillRow) => (
-					<Typography.Text>{formatRelativeDate(row.futurePeriod.startDate)}</Typography.Text>
-				),
-			},
-			{
-				title: 'Components',
-				key: 'components',
-				render: (_: unknown, row: FuturePillRow) =>
-					renderComponents(row.pill.components, row.futurePeriod.count),
-				onCell: row =>
-					row.pill.components.length > 0
-						? {
-								onClick: () => {
-									toggleExpandedComponentsRow(`future-${row.pill.id}`);
-								},
-								style: { cursor: 'pointer' },
-							}
-						: {},
-			},
-			{
-				title: 'Images',
-				key: 'images',
-				render: (_: unknown, row: FuturePillRow) => renderImages(row.pill.images),
-			},
-		],
+	const futureColumns = useMemo(
+		() =>
+			getScheduledColumns<FuturePillRow>({
+				getPeriod: row => row.futurePeriod,
+				startColumn: { title: 'Starts', key: 'starts' },
+				expandKeyPrefix: 'future-',
+			}),
 		[availableTags, openExistingPillDrawer, toggleExpandedComponentsRow],
 	);
 
@@ -988,15 +957,7 @@ function PillsRouteComponent() {
 				key: 'components',
 				render: (_: unknown, row: PastPillRow) =>
 					renderComponents(row.pill.components, row.period.count),
-				onCell: row =>
-					row.pill.components.length > 0
-						? {
-								onClick: () => {
-									toggleExpandedComponentsRow(row.key);
-								},
-								style: { cursor: 'pointer' },
-							}
-						: {},
+				onCell: row => getComponentsCellProps(row.pill, row.key),
 			},
 			{
 				title: 'Images',
@@ -1031,15 +992,7 @@ function PillsRouteComponent() {
 				title: 'Components',
 				key: 'components',
 				render: (_: unknown, row: NotTrackedPillRow) => renderComponents(row.pill.components),
-				onCell: row =>
-					row.pill.components.length > 0
-						? {
-								onClick: () => {
-									toggleExpandedComponentsRow(String(row.pill.id));
-								},
-								style: { cursor: 'pointer' },
-							}
-						: {},
+				onCell: row => getComponentsCellProps(row.pill, String(row.pill.id)),
 			},
 			{
 				title: 'Images',
@@ -1054,50 +1007,34 @@ function PillsRouteComponent() {
 		setExpandedComponentRowKeys(keys.map(key => String(key)));
 	}, []);
 
-	const activeTableExpandable = useMemo(
-		() => ({
+	function getExpandable<TRow extends { pill: PillRecord }>(getCount: (row: TRow) => number) {
+		return {
 			expandedRowKeys: expandedComponentRowKeys,
-			expandedRowRender: (row: ActivePillRow) =>
-				renderExpandedComponents(row.pill.components, row.activePeriod.count),
+			expandedRowRender: (row: TRow) =>
+				renderExpandedComponents(row.pill.components, getCount(row)),
 			onExpandedRowsChange,
-			rowExpandable: (row: ActivePillRow) => row.pill.components.length > 0,
+			rowExpandable: (row: TRow) => row.pill.components.length > 0,
 			showExpandColumn: false,
-		}),
+		};
+	}
+
+	const activeTableExpandable = useMemo(
+		() => getExpandable<ActivePillRow>(row => row.activePeriod.count),
 		[expandedComponentRowKeys, onExpandedRowsChange],
 	);
 
 	const futureTableExpandable = useMemo(
-		() => ({
-			expandedRowKeys: expandedComponentRowKeys,
-			expandedRowRender: (row: FuturePillRow) =>
-				renderExpandedComponents(row.pill.components, row.futurePeriod.count),
-			onExpandedRowsChange,
-			rowExpandable: (row: FuturePillRow) => row.pill.components.length > 0,
-			showExpandColumn: false,
-		}),
+		() => getExpandable<FuturePillRow>(row => row.futurePeriod.count),
 		[expandedComponentRowKeys, onExpandedRowsChange],
 	);
 
 	const pastTableExpandable = useMemo(
-		() => ({
-			expandedRowKeys: expandedComponentRowKeys,
-			expandedRowRender: (row: PastPillRow) =>
-				renderExpandedComponents(row.pill.components, row.period.count),
-			onExpandedRowsChange,
-			rowExpandable: (row: PastPillRow) => row.pill.components.length > 0,
-			showExpandColumn: false,
-		}),
+		() => getExpandable<PastPillRow>(row => row.period.count),
 		[expandedComponentRowKeys, onExpandedRowsChange],
 	);
 
 	const notTrackedTableExpandable = useMemo(
-		() => ({
-			expandedRowKeys: expandedComponentRowKeys,
-			expandedRowRender: (row: NotTrackedPillRow) => renderExpandedComponents(row.pill.components),
-			onExpandedRowsChange,
-			rowExpandable: (row: NotTrackedPillRow) => row.pill.components.length > 0,
-			showExpandColumn: false,
-		}),
+		() => getExpandable<NotTrackedPillRow>(() => 1),
 		[expandedComponentRowKeys, onExpandedRowsChange],
 	);
 
@@ -2001,22 +1938,6 @@ async function hasFormErrors(form: FormInstance<PillFormValues>) {
 	}
 }
 
-function readFileAsDataUrl(file: File) {
-	return new Promise<string>((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => {
-			if (typeof reader.result !== 'string') {
-				reject(new Error(`Unable to read ${file.name}.`));
-				return;
-			}
-
-			resolve(reader.result);
-		};
-		reader.onerror = () => reject(reader.error ?? new Error(`Unable to read ${file.name}.`));
-		reader.readAsDataURL(file);
-	});
-}
-
 function replaceFileExtension(fileName: string, nextExtension: string) {
 	const trimmedFileName = fileName.trim();
 	if (!trimmedFileName) {
@@ -2123,67 +2044,6 @@ function getFirstErrorLine(value: string) {
 		.find(Boolean);
 }
 
-function serializeError(error: unknown): unknown {
-	if (typeof error === 'bigint') {
-		return error.toString();
-	}
-	if (typeof error !== 'object' || error === null) {
-		return error;
-	}
-
-	const output: Record<string, unknown> = {};
-	for (const key of Reflect.ownKeys(error)) {
-		output[String(key)] = (error as Record<PropertyKey, unknown>)[key];
-	}
-	if (error instanceof Error) {
-		output.name = error.name;
-		output.message = error.message;
-		output.stack = error.stack;
-		output.cause = serializeError(error.cause);
-	}
-
-	return output;
-}
-
-function safeJsonStringify(value: unknown) {
-	try {
-		return JSON.stringify(value, getDebugJsonReplacer(), 2);
-	} catch {
-		return String(value);
-	}
-}
-
-function getDebugJsonReplacer() {
-	const seen = new WeakSet<object>();
-	return (_key: string, value: unknown) => {
-		if (typeof value === 'bigint') {
-			return value.toString();
-		}
-		if (value instanceof Error) {
-			return serializeError(value);
-		}
-		if (typeof Response !== 'undefined' && value instanceof Response) {
-			return {
-				status: value.status,
-				statusText: value.statusText,
-				url: value.url,
-				headers: Object.fromEntries(value.headers.entries()),
-			};
-		}
-		if (typeof Headers !== 'undefined' && value instanceof Headers) {
-			return Object.fromEntries(value.entries());
-		}
-		if (typeof value !== 'object' || value === null) {
-			return value;
-		}
-		if (seen.has(value)) {
-			return '[Circular]';
-		}
-		seen.add(value);
-		return value;
-	};
-}
-
 function renderComponents(components: PillComponent[], count = 1) {
 	if (components.length === 0) {
 		return <Typography.Text type='secondary'>No components</Typography.Text>;
@@ -2259,27 +2119,20 @@ function buildPillsExport(args: {
 	pastRows: PastPillRow[];
 }): Partial<Record<PillExportTableName, Record<string, PillExportRow>>> {
 	const exportSections: Partial<Record<PillExportTableName, Record<string, PillExportRow>>> = {};
+	const toExportInput = (pill: PillRecord, period: PillPeriod) => ({
+		pill,
+		count: period.count,
+		tags: period.tags,
+		startDate: period.startDate,
+		endDate: period.endDate ?? undefined,
+		timing: period.timing,
+		daysOfWeek: period.daysOfWeek,
+	});
 	const futurePills = buildPillExportTable(
-		args.futureRows.map(row => ({
-			pill: row.pill,
-			count: row.futurePeriod.count,
-			tags: row.futurePeriod.tags,
-			startDate: row.futurePeriod.startDate,
-			endDate: row.futurePeriod.endDate ?? undefined,
-			timing: row.futurePeriod.timing,
-			daysOfWeek: row.futurePeriod.daysOfWeek,
-		})),
+		args.futureRows.map(row => toExportInput(row.pill, row.futurePeriod)),
 	);
 	const activePills = buildPillExportTable(
-		args.activeRows.map(row => ({
-			pill: row.pill,
-			count: row.activePeriod.count,
-			tags: row.activePeriod.tags,
-			startDate: row.activePeriod.startDate,
-			endDate: row.activePeriod.endDate ?? undefined,
-			timing: row.activePeriod.timing,
-			daysOfWeek: row.activePeriod.daysOfWeek,
-		})),
+		args.activeRows.map(row => toExportInput(row.pill, row.activePeriod)),
 	);
 	const notTrackedPills = buildPillExportTable(
 		args.notTrackedRows.map(row => ({
@@ -2289,15 +2142,7 @@ function buildPillsExport(args: {
 		})),
 	);
 	const pastPills = buildPillExportTable(
-		args.pastRows.map(row => ({
-			pill: row.pill,
-			count: row.period.count,
-			tags: row.period.tags,
-			startDate: row.period.startDate,
-			endDate: row.period.endDate ?? undefined,
-			timing: row.period.timing,
-			daysOfWeek: row.period.daysOfWeek,
-		})),
+		args.pastRows.map(row => toExportInput(row.pill, row.period)),
 	);
 
 	if (Object.keys(futurePills).length > 0) {
@@ -2316,29 +2161,11 @@ function buildPillsExport(args: {
 	return exportSections;
 }
 
-function buildPillExportTable(
-	rows: Array<{
-		pill: PillRecord;
-		count: number;
-		tags: PillPeriod['tags'];
-		startDate?: string;
-		endDate?: string;
-		timing?: PillPeriod['timing'];
-		daysOfWeek?: PillPeriod['daysOfWeek'];
-	}>,
-) {
+function buildPillExportTable(rows: Array<Parameters<typeof buildPillExportRow>[0]>) {
 	return Object.fromEntries(
-		rows.map(({ pill, count, tags, startDate, endDate, timing, daysOfWeek }) => [
-			`${pill.name} - ${formatServing(multiplyServingValue(pill.value, count), pill.unit)}`,
-			buildPillExportRow({
-				pill,
-				count,
-				tags,
-				startDate,
-				endDate,
-				timing,
-				daysOfWeek,
-			}),
+		rows.map(row => [
+			`${row.pill.name} - ${formatServing(multiplyServingValue(row.pill.value, row.count), row.pill.unit)}`,
+			buildPillExportRow(row),
 		]),
 	);
 }
@@ -2409,13 +2236,5 @@ async function copyTextToClipboard(value: string) {
 		}
 	} finally {
 		textArea.remove();
-	}
-}
-
-function formatRelativeDate(value: string) {
-	try {
-		return formatDistanceToNow(parseISO(value), { addSuffix: true });
-	} catch {
-		return value;
 	}
 }

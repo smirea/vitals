@@ -7,6 +7,8 @@ import {
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
+import { safeJsonStringify, serializeError } from '../utils/errors';
+import { readAsBase64 } from '../utils/files';
 import {
 	Button,
 	Card,
@@ -36,6 +38,12 @@ import type {
 import { withAuthToken } from '../utils/auth';
 import { PageNav } from '../components/PageNav';
 import { useTRPC } from '../utils/trpc';
+
+const GEOLOCATION_OPTIONS = {
+	enableHighAccuracy: true,
+	maximumAge: 60_000,
+	timeout: 15_000,
+};
 
 export const Route = createFileRoute('/diary')({
 	component: DiaryRouteComponent,
@@ -135,9 +143,7 @@ function DiaryRouteComponent() {
 			setTagNames([]);
 			message.success('Entry added.');
 		},
-		onError: error => {
-			showError(error);
-		},
+		onError: showError,
 		onSettled: () => {
 			void invalidateDiary();
 		},
@@ -145,22 +151,12 @@ function DiaryRouteComponent() {
 
 	const saveVoiceMemoMutation = useMutation({
 		...trpc.diary.saveVoiceMemo.mutationOptions(),
-		onSuccess: async () => {
-			await invalidateDiary();
-		},
-		onSettled: () => {
-			void invalidateDiary();
-		},
+		onSettled: () => invalidateDiary(),
 	});
 
 	const startVoiceMemoDraftMutation = useMutation({
 		...trpc.diary.startVoiceMemoDraft.mutationOptions(),
-		onSuccess: async () => {
-			await invalidateDiary();
-		},
-		onSettled: () => {
-			void invalidateDiary();
-		},
+		onSettled: () => invalidateDiary(),
 	});
 
 	const appendVoiceMemoDraftMutation = useMutation({
@@ -169,12 +165,7 @@ function DiaryRouteComponent() {
 
 	const finishVoiceMemoDraftMutation = useMutation({
 		...trpc.diary.finishVoiceMemoDraft.mutationOptions(),
-		onSuccess: async () => {
-			await invalidateDiary();
-		},
-		onSettled: () => {
-			void invalidateDiary();
-		},
+		onSettled: () => invalidateDiary(),
 	});
 
 	const processVoiceMemoMutation = useMutation({
@@ -227,25 +218,19 @@ function DiaryRouteComponent() {
 
 	const addEntryTagsMutation = useMutation({
 		...trpc.diary.addEntryTags.mutationOptions(),
-		onSuccess: async () => {
-			await invalidateDiary();
-		},
 		onError: showError,
-		onSettled: () => {
+		onSettled: async () => {
+			await invalidateDiary();
 			setAddingTagsEntryId(null);
-			void invalidateDiary();
 		},
 	});
 
 	const addVoiceMemoTagsMutation = useMutation({
 		...trpc.diary.addVoiceMemoTags.mutationOptions(),
-		onSuccess: async () => {
-			await invalidateDiary();
-		},
 		onError: showError,
-		onSettled: () => {
+		onSettled: async () => {
+			await invalidateDiary();
 			setAddingTagsVoiceMemoId(null);
-			void invalidateDiary();
 		},
 	});
 
@@ -255,9 +240,7 @@ function DiaryRouteComponent() {
 			await invalidateDiary();
 			message.success('Entry deleted.');
 		},
-		onError: error => {
-			showError(error);
-		},
+		onError: showError,
 		onSettled: () => {
 			setDeletingEntryId(null);
 		},
@@ -274,6 +257,15 @@ function DiaryRouteComponent() {
 		setErrorDetails(formatErrorDetails(error));
 	}
 
+	function showGeolocationError(error: GeolocationPositionError) {
+		const messageText = formatGeolocationError(error);
+		setLocationError(messageText);
+		setErrorDetails({
+			message: messageText,
+			details: messageText,
+		});
+	}
+
 	useEffect(() => {
 		if (!navigator.geolocation) {
 			setLocationError('Geolocation is not available in this browser.');
@@ -285,19 +277,8 @@ function DiaryRouteComponent() {
 				setCurrentLocation(locationFromPosition(position));
 				setLocationError(null);
 			},
-			error => {
-				const messageText = formatGeolocationError(error);
-				setLocationError(messageText);
-				setErrorDetails({
-					message: messageText,
-					details: messageText,
-				});
-			},
-			{
-				enableHighAccuracy: true,
-				maximumAge: 60_000,
-				timeout: 15_000,
-			},
+			showGeolocationError,
+			GEOLOCATION_OPTIONS,
 		);
 
 		return () => {
@@ -363,32 +344,11 @@ function DiaryRouteComponent() {
 				setIsRequestingLocation(false);
 			},
 			error => {
-				const messageText = formatGeolocationError(error);
-				setLocationError(messageText);
-				setErrorDetails({
-					message: messageText,
-					details: messageText,
-				});
+				showGeolocationError(error);
 				setIsRequestingLocation(false);
 			},
-			{
-				enableHighAccuracy: true,
-				maximumAge: 60_000,
-				timeout: 15_000,
-			},
+			GEOLOCATION_OPTIONS,
 		);
-	}
-
-	async function handleAddEntry() {
-		try {
-			await createEntryMutation.mutateAsync({
-				notes,
-				tagNames,
-				location: getRequiredLocation(),
-			});
-		} catch {
-			return;
-		}
 	}
 
 	async function handleRecordButton() {
@@ -481,7 +441,7 @@ function DiaryRouteComponent() {
 		recordingChunkUploadRef.current = recordingChunkUploadRef.current.then(async () => {
 			await appendVoiceMemoDraftMutation.mutateAsync({
 				recoveryId,
-				dataBase64: await blobToBase64(blob),
+				dataBase64: await readAsBase64(blob, 'recording'),
 			});
 		});
 		void recordingChunkUploadRef.current.catch(showError);
@@ -828,7 +788,11 @@ function DiaryRouteComponent() {
 								loading={createEntryMutation.isPending}
 								className='diary-add-button'
 								onClick={() => {
-									void handleAddEntry();
+									createEntryMutation.mutate({
+										notes,
+										tagNames,
+										location: getRequiredLocation(),
+									});
 								}}
 							>
 								Add
@@ -1040,8 +1004,8 @@ function DiaryRouteComponent() {
 				key: 'when',
 				width: 280,
 				render: (_: unknown, row: DiaryPendingVoiceMemo) => (
-					<PendingVoiceMemoMetaCell
-						memo={row}
+					<DiaryMetaCell
+						record={row}
 						tagOptions={tagOptions}
 						loading={addVoiceMemoTagsMutation.isPending && addingTagsVoiceMemoId === row.id}
 						disabled={addVoiceMemoTagsMutation.isPending}
@@ -1061,7 +1025,7 @@ function DiaryRouteComponent() {
 				key: 'media',
 				width: 280,
 				render: (_: unknown, row: DiaryPendingVoiceMemo) => (
-					<PendingVoiceMemoMedia memo={row} onPlayVideo={() => openVideoMemo(row)} />
+					<VoiceMemoMedia memo={row} onPlayVideo={() => openVideoMemo(row)} />
 				),
 			},
 			{
@@ -1151,8 +1115,8 @@ function DiaryRouteComponent() {
 				key: 'when',
 				width: 280,
 				render: (_: unknown, row: DiaryEntry) => (
-					<DiaryEntryMetaCell
-						entry={row}
+					<DiaryMetaCell
+						record={row}
 						tagOptions={tagOptions}
 						loading={addEntryTagsMutation.isPending && addingTagsEntryId === row.id}
 						disabled={addEntryTagsMutation.isPending}
@@ -1218,17 +1182,7 @@ function DiaryRouteComponent() {
 	}
 }
 
-function LocationCell(props: { location: DiaryEntry['location'] }) {
-	const { location } = props;
-
-	return (
-		<Typography.Link href={mapsUrl(location)} target='_blank' rel='noreferrer'>
-			{location.name}
-		</Typography.Link>
-	);
-}
-
-function PendingLocationCell(props: { location: DiaryPendingVoiceMemo['location'] }) {
+function LocationCell(props: { location: DiaryPendingVoiceMemo['location'] }) {
 	const { location } = props;
 	const name = location.name ?? `${location.latitude}, ${location.longitude}`;
 
@@ -1239,43 +1193,20 @@ function PendingLocationCell(props: { location: DiaryPendingVoiceMemo['location'
 	);
 }
 
-function DiaryEntryMetaCell(props: {
-	entry: DiaryEntry;
+function DiaryMetaCell(props: {
+	record: DiaryEntry | DiaryPendingVoiceMemo;
 	tagOptions: Array<{ label: string; value: string }>;
 	loading: boolean;
 	disabled: boolean;
-	onAddTags: (entryId: number, tagNames: string[]) => void;
+	onAddTags: (id: number, tagNames: string[]) => void;
 }) {
 	return (
 		<Space direction='vertical' size={6} className='diary-meta-cell'>
-			<DiaryTimeCell createdAt={props.entry.createdAt} />
-			<LocationCell location={props.entry.location} />
-			<DiaryTagList tags={props.entry.tags} />
+			<DiaryTimeCell createdAt={props.record.createdAt} />
+			<LocationCell location={props.record.location} />
+			<DiaryTagList tags={props.record.tags} />
 			<TagAddControl
-				targetId={props.entry.id}
-				tagOptions={props.tagOptions}
-				loading={props.loading}
-				disabled={props.disabled}
-				onAddTags={props.onAddTags}
-			/>
-		</Space>
-	);
-}
-
-function PendingVoiceMemoMetaCell(props: {
-	memo: DiaryPendingVoiceMemo;
-	tagOptions: Array<{ label: string; value: string }>;
-	loading: boolean;
-	disabled: boolean;
-	onAddTags: (voiceMemoId: number, tagNames: string[]) => void;
-}) {
-	return (
-		<Space direction='vertical' size={6} className='diary-meta-cell'>
-			<DiaryTimeCell createdAt={props.memo.createdAt} />
-			<PendingLocationCell location={props.memo.location} />
-			<DiaryTagList tags={props.memo.tags} />
-			<TagAddControl
-				targetId={props.memo.id}
+				targetId={props.record.id}
 				tagOptions={props.tagOptions}
 				loading={props.loading}
 				disabled={props.disabled}
@@ -1384,24 +1315,17 @@ function VoiceMemosCell(props: {
 
 	return (
 		<Space direction='vertical' size={8} style={{ width: '100%' }}>
-			{props.memos.map(memo =>
-				memo.mediaKind === 'video' ? (
-					<DiaryVideoMemoItem
-						key={memo.id}
-						memo={memo}
-						onPlayVideo={() => props.onPlayVideo(memo)}
-					/>
-				) : (
-					<div key={memo.id} className='diary-voice-memo'>
-						<audio controls src={voiceMemoAudioUrl(memo.id)} className='diary-audio' />
-					</div>
-				),
-			)}
+			{props.memos.map(memo => (
+				<VoiceMemoMedia key={memo.id} memo={memo} onPlayVideo={() => props.onPlayVideo(memo)} />
+			))}
 		</Space>
 	);
 }
 
-function PendingVoiceMemoMedia(props: { memo: DiaryPendingVoiceMemo; onPlayVideo: () => void }) {
+function VoiceMemoMedia(props: {
+	memo: DiaryVoiceMemo | DiaryPendingVoiceMemo;
+	onPlayVideo: () => void;
+}) {
 	if (props.memo.mediaKind === 'video') {
 		return <DiaryVideoMemoItem memo={props.memo} onPlayVideo={props.onPlayVideo} />;
 	}
@@ -1633,46 +1557,6 @@ function formatErrorDetails(error: unknown): DiaryErrorDetails {
 	};
 }
 
-function serializeError(error: unknown): unknown {
-	if (typeof error !== 'object' || error === null) {
-		return error;
-	}
-
-	const output: Record<string, unknown> = {};
-	for (const key of Reflect.ownKeys(error)) {
-		output[String(key)] = (error as Record<PropertyKey, unknown>)[key];
-	}
-	if (error instanceof Error) {
-		output.name = error.name;
-		output.message = error.message;
-		output.stack = error.stack;
-	}
-
-	return output;
-}
-
-function safeJsonStringify(value: unknown) {
-	try {
-		return JSON.stringify(value, getCircularJsonReplacer(), 2);
-	} catch {
-		return String(value);
-	}
-}
-
-function getCircularJsonReplacer() {
-	const seen = new WeakSet<object>();
-	return (_key: string, value: unknown) => {
-		if (typeof value !== 'object' || value === null) {
-			return value;
-		}
-		if (seen.has(value)) {
-			return '[Circular]';
-		}
-		seen.add(value);
-		return value;
-	};
-}
-
 function locationFromPosition(position: GeolocationPosition): LocationInput {
 	const { coords } = position;
 
@@ -1714,21 +1598,6 @@ function getPreferredRecordingMimeType() {
 	];
 
 	return supportedTypes.find(type => MediaRecorder.isTypeSupported(type)) ?? '';
-}
-
-async function blobToBase64(blob: Blob) {
-	const dataUrl = await new Promise<string>((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(String(reader.result));
-		reader.onerror = () => reject(reader.error ?? new Error('Failed to read recording.'));
-		reader.readAsDataURL(blob);
-	});
-	const base64 = dataUrl.split(',')[1];
-	if (!base64) {
-		throw new Error('Recording data URL did not contain base64 audio.');
-	}
-
-	return base64;
 }
 
 function extensionFromMimeType(mimeType: string) {

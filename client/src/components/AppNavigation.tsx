@@ -16,37 +16,31 @@ import useAppContext from '../hooks/useAppContext';
 const navigationItems = [
 	{
 		key: '/',
-		to: '/',
 		label: 'Home',
 		icon: <HomeOutlined />,
 	},
 	{
 		key: '/labs',
-		to: '/labs',
 		label: 'Labs',
 		icon: <MedicineBoxOutlined />,
 	},
 	{
 		key: '/pills',
-		to: '/pills',
 		label: 'Pills',
 		icon: <ExperimentOutlined />,
 	},
 	{
 		key: '/diary',
-		to: '/diary',
 		label: "Captain's Log",
 		icon: <FormOutlined />,
 	},
 	{
 		key: '/sensors',
-		to: '/sensors',
 		label: 'Sensors',
 		icon: <DatabaseOutlined />,
 	},
 	{
 		key: '/tags',
-		to: '/tags',
 		label: 'Tags',
 		icon: <TagsOutlined />,
 	},
@@ -61,7 +55,7 @@ export function AppNavigation() {
 
 	const selectedKey =
 		navigationItems.find(item =>
-			item.to === '/' ? pathname === item.to : pathname.startsWith(item.to),
+			item.key === '/' ? pathname === item.key : pathname.startsWith(item.key),
 		)?.key ?? '/';
 
 	return (
@@ -86,12 +80,7 @@ export function AppNavigation() {
 					key: item.key,
 					icon: item.icon,
 					label: (
-						<Link
-							to={item.to}
-							className='app-nav-link'
-							activeProps={{ className: 'app-nav-link' }}
-							inactiveProps={{ className: 'app-nav-link' }}
-						>
+						<Link to={item.key} className='app-nav-link'>
 							{item.label}
 						</Link>
 					),
