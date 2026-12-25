@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator } from '@ant-design/react-native';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
 	Animated,
 	Easing,
@@ -6,11 +7,14 @@ import {
 	Pressable,
 	ScrollView,
 	Text,
+	TextInput,
 	View,
 	useColorScheme,
 	useWindowDimensions,
+	type ViewStyle,
 } from 'react-native';
 import { appColors } from '@/src/theme/colors';
+import { formStyles, pageStyles } from '@/src/theme/page-styles';
 
 export function BottomSheet({
 	visible,
@@ -154,5 +158,108 @@ export function SectionLabel({ children }: { children: ReactNode }) {
 		>
 			{children}
 		</Text>
+	);
+}
+
+export function LoadingScreen({ label }: { label: string }) {
+	const colors = appColors(useColorScheme() === 'dark');
+	return (
+		<View
+			style={{
+				alignItems: 'center',
+				backgroundColor: colors.background,
+				flex: 1,
+				justifyContent: 'center',
+			}}
+		>
+			<ActivityIndicator animating text={label} />
+		</View>
+	);
+}
+
+export function ErrorPage({ message }: { message: string }) {
+	const styles = pageStyles(useColorScheme() === 'dark');
+	return (
+		<ScrollView contentInsetAdjustmentBehavior='automatic' contentContainerStyle={styles.page}>
+			<Text selectable style={styles.errorText}>
+				{message}
+			</Text>
+		</ScrollView>
+	);
+}
+
+export function Notice({ message, onDismiss }: { message: string | null; onDismiss: () => void }) {
+	const colors = appColors(useColorScheme() === 'dark');
+	if (!message) return null;
+
+	return (
+		<Pressable
+			onPress={onDismiss}
+			style={{
+				backgroundColor: colors.primarySoft,
+				borderColor: '#91caff',
+				borderRadius: 8,
+				borderWidth: 1,
+				padding: 10,
+			}}
+		>
+			<Text selectable style={{ color: colors.text, fontSize: 14 }}>
+				{message}
+			</Text>
+		</Pressable>
+	);
+}
+
+export function SegmentButton({
+	label,
+	active,
+	onPress,
+}: {
+	label: string;
+	active: boolean;
+	onPress: () => void;
+}) {
+	const colors = appColors(useColorScheme() === 'dark');
+	return (
+		<Pressable
+			onPress={onPress}
+			style={{
+				backgroundColor: active ? colors.primary : 'transparent',
+				borderRadius: 7,
+				flex: 1,
+				paddingVertical: 8,
+			}}
+		>
+			<Text
+				style={{
+					color: active ? '#fff' : colors.muted,
+					fontSize: 12,
+					fontWeight: '700',
+					textAlign: 'center',
+				}}
+			>
+				{label}
+			</Text>
+		</Pressable>
+	);
+}
+
+export function TextField({
+	label,
+	styles,
+	...props
+}: {
+	label: string;
+	styles: ReturnType<typeof formStyles> & { field: ViewStyle };
+} & ComponentProps<typeof TextInput>) {
+	return (
+		<View style={styles.field}>
+			<Text style={styles.fieldLabel}>{label}</Text>
+			<TextInput
+				placeholderTextColor={styles.placeholder.color}
+				style={[styles.input, props.multiline && styles.multilineInput]}
+				{...props}
+			/>
+		</View>
 	);
 }

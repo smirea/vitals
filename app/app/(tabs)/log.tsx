@@ -2,7 +2,7 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from 'server/trpc/index.ts';
 import { withNativeAuthToken } from '@/src/api/auth';
 import { API_BASE_URL, useTRPC } from '@/src/api/trpc';
-import { ActivityIndicator, Modal, Steps, Tag, Toast } from '@ant-design/react-native';
+import { Modal, Steps, Tag, Toast } from '@ant-design/react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -31,10 +31,16 @@ import {
 	useColorScheme,
 } from 'react-native';
 import { Button, FloatingActionButton } from '@/src/components/button';
-import { BottomSheet } from '@/src/components/mobile-ui';
+import { BottomSheet, ErrorPage, LoadingScreen, Notice } from '@/src/components/mobile-ui';
 import { MarkdownText } from '@/src/components/markdown-text';
-import { formatTagNames, TagChips, TagSelector } from '@/src/components/tag-selector';
-import { pageStyles } from '@/src/theme/page-styles';
+import {
+	formatTagNames,
+	parseTagNames,
+	TagChips,
+	TagSelector,
+} from '@/src/components/tag-selector';
+import { appColors } from '@/src/theme/colors';
+import { formStyles, pageStyles } from '@/src/theme/page-styles';
 
 type RouterOutput = inferRouterOutputs<AppRouter>;
 
@@ -98,21 +104,6 @@ type DiaryLocationInput = {
 	heading: number | null;
 	speed: number | null;
 };
-
-function parseTagText(value: string) {
-	const seen = new Set<string>();
-	const tags: string[] = [];
-
-	for (const rawTag of value.split(',')) {
-		const tag = rawTag.trim();
-		const key = tag.toLocaleLowerCase();
-		if (!tag || seen.has(key)) continue;
-		seen.add(key);
-		tags.push(tag);
-	}
-
-	return tags;
-}
 
 function getEntryTranscriptText(entry: DiaryEntry) {
 	const voiceTranscripts = entry.voiceMemos
@@ -191,12 +182,12 @@ function voiceMemoVideoUrl(voiceMemoId: number) {
 }
 
 function audioFileNameFromUri(uri: string) {
-	const extension = audioExtensionFromUri(uri);
+	const extension = extensionFromUri(uri, 'Recording');
 	return `diary-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
 }
 
 function videoFileNameFromUri(uri: string) {
-	const extension = videoExtensionFromUri(uri);
+	const extension = extensionFromUri(uri, 'Video');
 	return `diary-video-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
 }
 
@@ -205,7 +196,7 @@ function videoAudioFileNameFromVideoFileName(fileName: string) {
 }
 
 function audioMimeTypeFromUri(uri: string) {
-	const extension = audioExtensionFromUri(uri);
+	const extension = extensionFromUri(uri, 'Recording');
 	if (extension === 'm4a' || extension === 'mp4') return 'audio/mp4';
 	if (extension === 'wav') return 'audio/wav';
 	if (extension === 'caf') return 'audio/x-caf';
@@ -215,7 +206,7 @@ function audioMimeTypeFromUri(uri: string) {
 }
 
 function videoMimeTypeFromUri(uri: string) {
-	const extension = videoExtensionFromUri(uri);
+	const extension = extensionFromUri(uri, 'Video');
 	if (extension === 'mov' || extension === 'qt') return 'video/quicktime';
 	if (extension === 'm4v') return 'video/x-m4v';
 	if (extension === 'webm') return 'video/webm';
@@ -261,7 +252,7 @@ function videoProgressFromRecovery(recovery: DiaryPendingVoiceMemoRecovery) {
 	return { step: 'upload' as const, failed: false };
 }
 
-function audioExtensionFromUri(uri: string) {
+function extensionFromUri(uri: string, kind: 'Recording' | 'Video') {
 	const path = uri.split('?')[0] ?? uri;
 	const extension = path
 		.split('.')
@@ -269,21 +260,7 @@ function audioExtensionFromUri(uri: string) {
 		?.toLowerCase()
 		.replace(/[^a-z0-9]/g, '');
 	if (!extension) {
-		throw new Error(`Recording URI has no file extension: ${uri}`);
-	}
-
-	return extension;
-}
-
-function videoExtensionFromUri(uri: string) {
-	const path = uri.split('?')[0] ?? uri;
-	const extension = path
-		.split('.')
-		.at(-1)
-		?.toLowerCase()
-		.replace(/[^a-z0-9]/g, '');
-	if (!extension) {
-		throw new Error(`Video URI has no file extension: ${uri}`);
+		throw new Error(`${kind} URI has no file extension: ${uri}`);
 	}
 
 	return extension === 'quicktime' ? 'mov' : extension;
@@ -459,7 +436,7 @@ export default function LogScreen() {
 	const tagsQuery = useQuery(trpc.tags.list.queryOptions());
 
 	const availableTags = tagsQuery.data ?? [];
-	const tagNames = useMemo(() => parseTagText(tagText), [tagText]);
+	const tagNames = useMemo(() => parseTagNames(tagText), [tagText]);
 	const entries = entriesQuery.data ?? [];
 	const pendingVoiceMemos = pendingVoiceMemosQuery.data ?? [];
 	const pendingVoiceMemoRecoveries = pendingVoiceMemoRecoveriesQuery.data ?? [];
@@ -682,11 +659,6 @@ export default function LogScreen() {
 	useEffect(() => {
 		if (!filterOptions.some(option => option.key === activeFilter)) setActiveFilter('entries');
 	}, [activeFilter, filterOptions]);
-	useEffect(() => {
-		if (videoRecorderOpen) return;
-		setVideoCameraMounted(false);
-		setIsVideoCameraReady(false);
-	}, [videoRecorderOpen]);
 	useEffect(() => {
 		if (
 			!videoResumeAfterOpenRef.current ||
@@ -940,7 +912,7 @@ export default function LogScreen() {
 				localId: `audio-${new Date().toISOString().replace(/[:.]/g, '-')}`,
 				startedAt: new Date().toISOString(),
 			};
-			const savedAudio = await persistAudioLog(uri);
+			const savedAudio = await persistRecordingLog(uri, audioFileNameFromUri);
 			const audioBytes = await getFileSize(savedAudio.uri);
 			savedDraft = {
 				id: session.localId,
@@ -1172,7 +1144,7 @@ export default function LogScreen() {
 			setComposerOpen(true);
 			setActiveFilter('recoveries');
 
-			const savedVideo = await persistVideoLog(video.uri);
+			const savedVideo = await persistRecordingLog(video.uri, videoFileNameFromUri);
 			const savedVideoUri = savedVideo.uri;
 			const videoFileName = savedVideo.fileName;
 			const videoBytes = await getFileSize(savedVideoUri);
@@ -1241,67 +1213,13 @@ export default function LogScreen() {
 		});
 
 		try {
-			if (draft.serverVoiceMemoId) {
-				await updateLocalRecordingDraft(draft.id, {
-					status: 'processing',
-				});
-				await processVoiceMemoMutation.mutateAsync({
-					voiceMemoId: draft.serverVoiceMemoId,
-				});
-				await updateLocalRecordingDraft(draft.id, {
-					status: 'server_saved',
-					error: null,
-				});
-				forgetInterruptedRecordingDraft(draft.id);
-				await invalidateDiary();
-				return;
-			}
-
-			let recoveryId = draft.serverRecoveryId;
-			if (recoveryId) {
-				await resetVoiceMemoDraftMutation.mutateAsync({ recoveryId });
-				if (draft.mediaKind === 'video') {
-					await setVoiceMemoDraftVideoMutation.mutateAsync({
-						recoveryId,
-						videoFileName: draft.videoFileName,
-						videoMimeType: draft.videoMimeType,
-					});
-				}
-			} else {
-				const serverDraft = await startVoiceMemoDraftMutation.mutateAsync({
-					mediaKind: draft.mediaKind,
-					notes: draft.notes,
-					transcript: '',
-					fileName:
-						draft.mediaKind === 'video'
-							? videoAudioFileNameFromVideoFileName(draft.videoFileName)
-							: draft.audioFileName,
-					mimeType: draft.mediaKind === 'video' ? 'audio/mp4' : draft.audioMimeType,
-					videoFileName: draft.mediaKind === 'video' ? draft.videoFileName : undefined,
-					videoMimeType: draft.mediaKind === 'video' ? draft.videoMimeType : undefined,
-					tagNames: draft.tagNames,
-					location: draft.location,
-				});
-				recoveryId = serverDraft.recoveryId;
-				await updateLocalRecordingDraft(draft.id, {
-					serverRecoveryId: recoveryId,
-				});
-			}
-
-			await uploadFileToVoiceMemoDraft(recoveryId, draft.mediaKind, localRecordingFileUri(draft));
-			const saved = await finishVoiceMemoDraftMutation.mutateAsync({
-				recoveryId,
-				transcript: '',
-				durationSeconds: draft.durationSeconds,
-			});
+			const voiceMemoId = draft.serverVoiceMemoId ?? (await uploadDraftAsVoiceMemo(draft));
 			await updateLocalRecordingDraft(draft.id, {
 				status: 'processing',
-				serverVoiceMemoId: saved.voiceMemoId,
+				serverVoiceMemoId: voiceMemoId,
 				error: null,
 			});
-			await processVoiceMemoMutation.mutateAsync({
-				voiceMemoId: saved.voiceMemoId,
-			});
+			await processVoiceMemoMutation.mutateAsync({ voiceMemoId });
 			await updateLocalRecordingDraft(draft.id, {
 				status: 'server_saved',
 				error: null,
@@ -1315,6 +1233,47 @@ export default function LogScreen() {
 			});
 			throw error;
 		}
+	}
+
+	async function uploadDraftAsVoiceMemo(draft: LocalRecordingDraft) {
+		let recoveryId = draft.serverRecoveryId;
+		if (recoveryId) {
+			await resetVoiceMemoDraftMutation.mutateAsync({ recoveryId });
+			if (draft.mediaKind === 'video') {
+				await setVoiceMemoDraftVideoMutation.mutateAsync({
+					recoveryId,
+					videoFileName: draft.videoFileName,
+					videoMimeType: draft.videoMimeType,
+				});
+			}
+		} else {
+			const serverDraft = await startVoiceMemoDraftMutation.mutateAsync({
+				mediaKind: draft.mediaKind,
+				notes: draft.notes,
+				transcript: '',
+				fileName:
+					draft.mediaKind === 'video'
+						? videoAudioFileNameFromVideoFileName(draft.videoFileName)
+						: draft.audioFileName,
+				mimeType: draft.mediaKind === 'video' ? 'audio/mp4' : draft.audioMimeType,
+				videoFileName: draft.mediaKind === 'video' ? draft.videoFileName : undefined,
+				videoMimeType: draft.mediaKind === 'video' ? draft.videoMimeType : undefined,
+				tagNames: draft.tagNames,
+				location: draft.location,
+			});
+			recoveryId = serverDraft.recoveryId;
+			await updateLocalRecordingDraft(draft.id, {
+				serverRecoveryId: recoveryId,
+			});
+		}
+
+		await uploadFileToVoiceMemoDraft(recoveryId, draft.mediaKind, localRecordingFileUri(draft));
+		const saved = await finishVoiceMemoDraftMutation.mutateAsync({
+			recoveryId,
+			transcript: '',
+			durationSeconds: draft.durationSeconds,
+		});
+		return saved.voiceMemoId;
 	}
 
 	async function uploadFileToVoiceMemoDraft(
@@ -1338,22 +1297,10 @@ export default function LogScreen() {
 		}
 	}
 
-	async function persistAudioLog(uri: string) {
+	async function persistRecordingLog(uri: string, fileNameFromUri: (uri: string) => string) {
 		const directory = localRecordingLogsDirectory();
 		await ensureDirectory(directory);
-		const fileName = audioFileNameFromUri(uri);
-		const destination = `${directory}${fileName}`;
-		await FileSystem.copyAsync({ from: uri, to: destination });
-		return {
-			uri: destination,
-			fileName,
-		};
-	}
-
-	async function persistVideoLog(uri: string) {
-		const directory = localRecordingLogsDirectory();
-		await ensureDirectory(directory);
-		const fileName = videoFileNameFromUri(uri);
+		const fileName = fileNameFromUri(uri);
 		const destination = `${directory}${fileName}`;
 		await FileSystem.copyAsync({ from: uri, to: destination });
 		return {
@@ -1449,25 +1396,62 @@ export default function LogScreen() {
 		});
 	}
 
-	if (entriesQuery.isLoading || pendingVoiceMemosQuery.isLoading || tagsQuery.isLoading) {
+	function renderLocalDraftCard(draft: LocalRecordingDraft) {
 		return (
-			<View style={styles.loadingScreen}>
-				<ActivityIndicator animating text='Loading log...' />
-			</View>
+			<LocalRecordingDraftCard
+				key={draft.id}
+				draft={draft}
+				isProcessing={isVideoSaving}
+				onReprocess={() => reprocessLocalRecordingDraft(draft)}
+				onDelete={() => deleteLocalRecordingDraft(draft)}
+				styles={styles}
+			/>
 		);
 	}
 
-	if (error) {
+	function renderPendingMemoCard(memo: DiaryPendingVoiceMemo) {
 		return (
-			<ScrollView
-				contentInsetAdjustmentBehavior='automatic'
-				contentContainerStyle={sharedStyles.page}
-			>
-				<Text selectable style={sharedStyles.errorText}>
-					{error.message}
-				</Text>
-			</ScrollView>
+			<PendingVoiceMemoCard
+				key={memo.id}
+				memo={memo}
+				availableTags={availableTags}
+				isSettingTags={setVoiceMemoTagsMutation.isPending}
+				isProcessing={processVoiceMemoMutation.isPending}
+				isDeleting={deleteVoiceMemoMutation.isPending}
+				onSetTags={value =>
+					setVoiceMemoTagsMutation.mutate({
+						voiceMemoId: memo.id,
+						tagNames: parseTagNames(value),
+					})
+				}
+				onReprocess={() => processVoiceMemoMutation.mutate({ voiceMemoId: memo.id })}
+				onDelete={() => deleteVoiceMemo(memo)}
+				onPlayVideo={() => openVideoMemo(memo)}
+				styles={styles}
+			/>
 		);
+	}
+
+	function renderRecoveryCard(recovery: DiaryPendingVoiceMemoRecovery) {
+		return (
+			<RecoveryMemoCard
+				key={recovery.id}
+				recovery={recovery}
+				isProcessing={processRecoveryMutation.isPending}
+				isDeleting={deleteRecoveryMutation.isPending}
+				onReprocess={() => processRecoveryMutation.mutate({ recoveryId: recovery.id })}
+				onDelete={() => deleteVoiceMemoRecovery(recovery)}
+				styles={styles}
+			/>
+		);
+	}
+
+	if (entriesQuery.isLoading || pendingVoiceMemosQuery.isLoading || tagsQuery.isLoading) {
+		return <LoadingScreen label='Loading log...' />;
+	}
+
+	if (error) {
+		return <ErrorPage message={error.message} />;
 	}
 
 	return (
@@ -1476,13 +1460,7 @@ export default function LogScreen() {
 				contentInsetAdjustmentBehavior='automatic'
 				contentContainerStyle={sharedStyles.page}
 			>
-				{notice ? (
-					<Pressable onPress={() => setNotice(null)} style={styles.notice}>
-						<Text selectable style={styles.noticeText}>
-							{notice}
-						</Text>
-					</Pressable>
-				) : null}
+				<Notice message={notice} onDismiss={() => setNotice(null)} />
 
 				<View style={styles.totalsRow}>
 					{filterOptions.map(option => (
@@ -1498,28 +1476,7 @@ export default function LogScreen() {
 				</View>
 
 				{activeFilter === 'pending' ? (
-					<View style={styles.listStack}>
-						{pendingVoiceMemos.map(memo => (
-							<PendingVoiceMemoCard
-								key={memo.id}
-								memo={memo}
-								availableTags={availableTags}
-								isSettingTags={setVoiceMemoTagsMutation.isPending}
-								isProcessing={processVoiceMemoMutation.isPending}
-								isDeleting={deleteVoiceMemoMutation.isPending}
-								onSetTags={value =>
-									setVoiceMemoTagsMutation.mutate({
-										voiceMemoId: memo.id,
-										tagNames: parseTagText(value),
-									})
-								}
-								onReprocess={() => processVoiceMemoMutation.mutate({ voiceMemoId: memo.id })}
-								onDelete={() => deleteVoiceMemo(memo)}
-								onPlayVideo={() => openVideoMemo(memo)}
-								styles={styles}
-							/>
-						))}
-					</View>
+					<View style={styles.listStack}>{pendingVoiceMemos.map(renderPendingMemoCard)}</View>
 				) : null}
 
 				{activeFilter === 'recoveries' ? (
@@ -1527,27 +1484,8 @@ export default function LogScreen() {
 						{isVideoSaving && visibleLocalRecordingDrafts.length === 0 ? (
 							<VideoProcessingCard styles={styles} />
 						) : null}
-						{visibleLocalRecordingDrafts.map(draft => (
-							<LocalRecordingDraftCard
-								key={draft.id}
-								draft={draft}
-								isProcessing={isVideoSaving}
-								onReprocess={() => reprocessLocalRecordingDraft(draft)}
-								onDelete={() => deleteLocalRecordingDraft(draft)}
-								styles={styles}
-							/>
-						))}
-						{pendingVoiceMemoRecoveries.map(recovery => (
-							<RecoveryMemoCard
-								key={recovery.id}
-								recovery={recovery}
-								isProcessing={processRecoveryMutation.isPending}
-								isDeleting={deleteRecoveryMutation.isPending}
-								onReprocess={() => processRecoveryMutation.mutate({ recoveryId: recovery.id })}
-								onDelete={() => deleteVoiceMemoRecovery(recovery)}
-								styles={styles}
-							/>
-						))}
+						{visibleLocalRecordingDrafts.map(renderLocalDraftCard)}
+						{pendingVoiceMemoRecoveries.map(renderRecoveryCard)}
 					</View>
 				) : null}
 
@@ -1664,47 +1602,9 @@ export default function LogScreen() {
 							{isVideoSaving && visibleLocalRecordingDrafts.length === 0 ? (
 								<VideoProcessingCard styles={styles} />
 							) : null}
-							{visibleLocalRecordingDrafts.slice(0, 2).map(draft => (
-								<LocalRecordingDraftCard
-									key={draft.id}
-									draft={draft}
-									isProcessing={isVideoSaving}
-									onReprocess={() => reprocessLocalRecordingDraft(draft)}
-									onDelete={() => deleteLocalRecordingDraft(draft)}
-									styles={styles}
-								/>
-							))}
-							{pendingVoiceMemos.slice(0, 3).map(memo => (
-								<PendingVoiceMemoCard
-									key={memo.id}
-									memo={memo}
-									availableTags={availableTags}
-									isSettingTags={setVoiceMemoTagsMutation.isPending}
-									isProcessing={processVoiceMemoMutation.isPending}
-									isDeleting={deleteVoiceMemoMutation.isPending}
-									onSetTags={value =>
-										setVoiceMemoTagsMutation.mutate({
-											voiceMemoId: memo.id,
-											tagNames: parseTagText(value),
-										})
-									}
-									onReprocess={() => processVoiceMemoMutation.mutate({ voiceMemoId: memo.id })}
-									onDelete={() => deleteVoiceMemo(memo)}
-									onPlayVideo={() => openVideoMemo(memo)}
-									styles={styles}
-								/>
-							))}
-							{pendingVoiceMemoRecoveries.slice(0, 2).map(recovery => (
-								<RecoveryMemoCard
-									key={recovery.id}
-									recovery={recovery}
-									isProcessing={processRecoveryMutation.isPending}
-									isDeleting={deleteRecoveryMutation.isPending}
-									onReprocess={() => processRecoveryMutation.mutate({ recoveryId: recovery.id })}
-									onDelete={() => deleteVoiceMemoRecovery(recovery)}
-									styles={styles}
-								/>
-							))}
+							{visibleLocalRecordingDrafts.slice(0, 2).map(renderLocalDraftCard)}
+							{pendingVoiceMemos.slice(0, 3).map(renderPendingMemoCard)}
+							{pendingVoiceMemoRecoveries.slice(0, 2).map(renderRecoveryCard)}
 						</View>
 					) : null}
 				</View>
@@ -1820,7 +1720,7 @@ export default function LogScreen() {
 					if (!selectedEntry) return;
 					setEntryTagsMutation.mutate({
 						entryId: selectedEntry.id,
-						tagNames: parseTagText(value),
+						tagNames: parseTagNames(value),
 					});
 				}}
 				onDelete={entry => deleteEntry(entry)}
@@ -1906,7 +1806,11 @@ function EntryCard({
 	if (videoMemo) {
 		return (
 			<View style={[styles.entryCard, styles.videoMemoCard]}>
-				<VideoMemoPreview memo={videoMemo} onPress={() => onPlayVideo(videoMemo)} styles={styles} />
+				<VideoMemoPreview
+					uri={voiceMemoVideoUrl(videoMemo.id)}
+					onPress={() => onPlayVideo(videoMemo)}
+					styles={styles}
+				/>
 				<Pressable onPress={onOpen} style={styles.videoMemoContentPressable}>
 					{content}
 				</Pressable>
@@ -1998,7 +1902,7 @@ function PendingVoiceMemoCard({
 	if (memo.mediaKind === 'video') {
 		return (
 			<View style={[styles.entryCard, styles.videoMemoCard]}>
-				<VideoMemoPreview memo={memo} onPress={onPlayVideo} styles={styles} />
+				<VideoMemoPreview uri={voiceMemoVideoUrl(memo.id)} onPress={onPlayVideo} styles={styles} />
 				<View style={styles.videoMemoContentPressable}>{content}</View>
 			</View>
 		);
@@ -2065,7 +1969,7 @@ function LocalRecordingDraftCard({
 	return (
 		<View style={[styles.entryCard, styles.videoMemoCard]}>
 			{draft.mediaKind === 'video' ? (
-				<LocalVideoPreview uri={draft.videoUri} styles={styles} />
+				<VideoMemoPreview uri={draft.videoUri} styles={styles} />
 			) : (
 				<LocalAudioPreview styles={styles} />
 			)}
@@ -2155,27 +2059,6 @@ function RecoveryMemoCard({
 	);
 }
 
-function LocalVideoPreview({ uri, styles }: { uri: string; styles: ReturnType<typeof logStyles> }) {
-	const player = useVideoPlayer(uri, videoPlayer => {
-		videoPlayer.muted = true;
-		videoPlayer.loop = false;
-	});
-
-	return (
-		<View style={styles.videoThumbnail}>
-			<VideoView
-				player={player}
-				nativeControls={false}
-				contentFit='cover'
-				style={styles.videoThumbnailPlayer}
-			/>
-			<View style={styles.videoPlayBadge}>
-				<Text style={styles.videoPlayGlyph}>▶</Text>
-			</View>
-		</View>
-	);
-}
-
 function LocalAudioPreview({ styles }: { styles: ReturnType<typeof logStyles> }) {
 	return (
 		<View style={styles.audioThumbnail}>
@@ -2214,15 +2097,15 @@ function VoiceMemoButton({
 }
 
 function VideoMemoPreview({
-	memo,
+	uri,
 	onPress,
 	styles,
 }: {
-	memo: Pick<DiaryVoiceMemo, 'id'> | Pick<DiaryPendingVoiceMemo, 'id'>;
-	onPress: () => void;
+	uri: string;
+	onPress?: () => void;
 	styles: ReturnType<typeof logStyles>;
 }) {
-	const player = useVideoPlayer(voiceMemoVideoUrl(memo.id), videoPlayer => {
+	const player = useVideoPlayer(uri, videoPlayer => {
 		videoPlayer.muted = true;
 		videoPlayer.loop = false;
 	});
@@ -2392,19 +2275,10 @@ function nullableCoordinate(value: number | null) {
 }
 
 function logStyles(isDark: boolean) {
-	const text = isDark ? '#f9fafb' : '#111827';
-	const muted = isDark ? '#a1a1aa' : '#71717a';
-	const bg = isDark ? '#0f172a' : '#f6f7f9';
-	const border = isDark ? '#27272a' : '#e5e7eb';
-	const surface = isDark ? '#111827' : '#fff';
+	const { text, muted, border, surface } = appColors(isDark);
 
 	return {
-		loadingScreen: {
-			alignItems: 'center' as const,
-			backgroundColor: bg,
-			flex: 1,
-			justifyContent: 'center' as const,
-		},
+		...formStyles(isDark),
 		stack: {
 			gap: 12,
 		},
@@ -2438,17 +2312,6 @@ function logStyles(isDark: boolean) {
 			flexDirection: 'row' as const,
 			gap: 8,
 			justifyContent: 'flex-start' as const,
-		},
-		notice: {
-			backgroundColor: isDark ? '#102a43' : '#e6f4ff',
-			borderColor: '#91caff',
-			borderRadius: 8,
-			borderWidth: 1,
-			padding: 10,
-		},
-		noticeText: {
-			color: text,
-			fontSize: 14,
 		},
 		sectionTitle: {
 			color: muted,
@@ -2621,22 +2484,9 @@ function logStyles(isDark: boolean) {
 			paddingHorizontal: 8,
 			paddingVertical: 4,
 		},
-		input: {
-			backgroundColor: surface,
-			borderColor: border,
-			borderRadius: 8,
-			borderWidth: 1,
-			color: text,
-			fontSize: 15,
-			paddingHorizontal: 10,
-			paddingVertical: 8,
-		},
 		composerInput: {
 			minHeight: 104,
 			textAlignVertical: 'top' as const,
-		},
-		placeholder: {
-			color: muted,
 		},
 		voiceMemoPill: {
 			backgroundColor: isDark ? '#1f2937' : '#eef6ff',

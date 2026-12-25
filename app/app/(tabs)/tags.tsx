@@ -1,13 +1,20 @@
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from 'server/trpc/index.ts';
-import { ActivityIndicator, Card, Tag } from '@ant-design/react-native';
+import { Card, Tag } from '@ant-design/react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useTRPC } from '@/src/api/trpc';
 import { Button, FloatingActionButton } from '@/src/components/button';
-import { BottomSheet } from '@/src/components/mobile-ui';
-import { pageStyles } from '@/src/theme/page-styles';
+import {
+	BottomSheet,
+	ErrorPage,
+	LoadingScreen,
+	Notice,
+	TextField,
+} from '@/src/components/mobile-ui';
+import { appColors } from '@/src/theme/colors';
+import { formStyles, pageStyles } from '@/src/theme/page-styles';
 
 type RouterOutput = inferRouterOutputs<AppRouter>;
 
@@ -144,24 +151,11 @@ export default function TagsScreen() {
 	}
 
 	if (tagsQuery.isLoading) {
-		return (
-			<View style={styles.loadingScreen}>
-				<ActivityIndicator animating text='Loading tags...' />
-			</View>
-		);
+		return <LoadingScreen label='Loading tags...' />;
 	}
 
 	if (tagsQuery.error) {
-		return (
-			<ScrollView
-				contentInsetAdjustmentBehavior='automatic'
-				contentContainerStyle={sharedStyles.page}
-			>
-				<Text selectable style={sharedStyles.errorText}>
-					{tagsQuery.error.message}
-				</Text>
-			</ScrollView>
-		);
+		return <ErrorPage message={tagsQuery.error.message} />;
 	}
 
 	return (
@@ -170,13 +164,7 @@ export default function TagsScreen() {
 				contentInsetAdjustmentBehavior='automatic'
 				contentContainerStyle={sharedStyles.page}
 			>
-				{notice ? (
-					<Pressable onPress={() => setNotice(null)} style={styles.notice}>
-						<Text selectable style={styles.noticeText}>
-							{notice}
-						</Text>
-					</Pressable>
-				) : null}
+				<Notice message={notice} onDismiss={() => setNotice(null)} />
 
 				<View style={styles.stack}>
 					<View style={styles.rowBetween}>
@@ -324,40 +312,11 @@ function CountPill({
 	);
 }
 
-function TextField({
-	label,
-	styles,
-	...props
-}: {
-	label: string;
-	styles: ReturnType<typeof tagStyles>;
-} & React.ComponentProps<typeof TextInput>) {
-	return (
-		<View style={styles.field}>
-			<Text style={styles.fieldLabel}>{label}</Text>
-			<TextInput
-				placeholderTextColor={styles.placeholder.color}
-				style={[styles.input, props.multiline && styles.multilineInput]}
-				{...props}
-			/>
-		</View>
-	);
-}
-
 function tagStyles(isDark: boolean) {
-	const text = isDark ? '#f9fafb' : '#111827';
-	const muted = isDark ? '#a1a1aa' : '#71717a';
-	const bg = isDark ? '#0f172a' : '#f6f7f9';
-	const border = isDark ? '#27272a' : '#e5e7eb';
-	const surface = isDark ? '#111827' : '#fff';
+	const { text, muted, border } = appColors(isDark);
 
 	return {
-		loadingScreen: {
-			alignItems: 'center' as const,
-			backgroundColor: bg,
-			flex: 1,
-			justifyContent: 'center' as const,
-		},
+		...formStyles(isDark),
 		headerRow: {
 			alignItems: 'center' as const,
 			flexDirection: 'row' as const,
@@ -372,17 +331,6 @@ function tagStyles(isDark: boolean) {
 			flexDirection: 'row' as const,
 			gap: 10,
 			justifyContent: 'space-between' as const,
-		},
-		notice: {
-			backgroundColor: isDark ? '#102a43' : '#e6f4ff',
-			borderColor: '#91caff',
-			borderRadius: 8,
-			borderWidth: 1,
-			padding: 10,
-		},
-		noticeText: {
-			color: text,
-			fontSize: 14,
 		},
 		title: {
 			color: text,
@@ -406,29 +354,6 @@ function tagStyles(isDark: boolean) {
 		},
 		field: {
 			gap: 4,
-		},
-		fieldLabel: {
-			color: muted,
-			fontSize: 12,
-			fontWeight: '700' as const,
-			textTransform: 'uppercase' as const,
-		},
-		input: {
-			backgroundColor: surface,
-			borderColor: border,
-			borderRadius: 8,
-			borderWidth: 1,
-			color: text,
-			fontSize: 15,
-			paddingHorizontal: 10,
-			paddingVertical: 8,
-		},
-		multilineInput: {
-			minHeight: 76,
-			textAlignVertical: 'top' as const,
-		},
-		placeholder: {
-			color: muted,
 		},
 		swatchRow: {
 			flexDirection: 'row' as const,

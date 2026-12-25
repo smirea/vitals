@@ -1,6 +1,6 @@
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from 'server/trpc/index.ts';
-import { ActivityIndicator, Card, Checkbox, Switch, Tag } from '@ant-design/react-native';
+import { Card, Checkbox, Switch, Tag } from '@ant-design/react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -20,7 +20,8 @@ import {
 import { withNativeAuthToken } from '@/src/api/auth';
 import { API_BASE_URL, useTRPC } from '@/src/api/trpc';
 import { Button, FloatingActionButton, IconButton } from '@/src/components/button';
-import { BottomSheet } from '@/src/components/mobile-ui';
+import { BottomSheet, ErrorPage, LoadingScreen, Notice } from '@/src/components/mobile-ui';
+import { appColors } from '@/src/theme/colors';
 import { pageStyles } from '@/src/theme/page-styles';
 
 type RouterOutput = inferRouterOutputs<AppRouter>;
@@ -64,7 +65,6 @@ type LabMeasurementRow = {
 	category: string;
 	searchText: string;
 	values: LabValue[];
-	latest: LabValue | null;
 	inRange: number;
 	outOfRange: number;
 	unclassified: number;
@@ -210,9 +210,6 @@ function buildMeasurementRows(dashboard: LabsDashboard): LabMeasurementRow[] {
 				existing.inRange += value.status === 'in-range' ? 1 : 0;
 				existing.outOfRange += value.status === 'out-of-range' ? 1 : 0;
 				existing.unclassified += value.status === 'unclassified' ? 1 : 0;
-				if (!existing.latest || value.date > existing.latest.date) {
-					existing.latest = value;
-				}
 				continue;
 			}
 
@@ -222,7 +219,6 @@ function buildMeasurementRows(dashboard: LabsDashboard): LabMeasurementRow[] {
 				category,
 				searchText: `${measurement.name} ${category}`.toLowerCase(),
 				values: [value],
-				latest: value,
 				inRange: value.status === 'in-range' ? 1 : 0,
 				outOfRange: value.status === 'out-of-range' ? 1 : 0,
 				unclassified: value.status === 'unclassified' ? 1 : 0,
@@ -326,8 +322,8 @@ function getCategoryOverview(rows: LabMeasurementRow[]): CategoryOverviewItem[] 
 			total: 0,
 		};
 		item.total += 1;
-		if (row.latest?.status === 'in-range') item.inRange += 1;
-		else if (row.latest?.status === 'out-of-range') item.outOfRange += 1;
+		if (row.values[0]?.status === 'in-range') item.inRange += 1;
+		else if (row.values[0]?.status === 'out-of-range') item.outOfRange += 1;
 		else item.unclassified += 1;
 		byCategory.set(row.category, item);
 	}
@@ -507,14 +503,9 @@ export default function LabsScreen() {
 	);
 	const visibleRows = useMemo(
 		() =>
-			[...filteredRows].sort((left, right) => {
-				const starredDelta = Number(starredKeys.has(right.key)) - Number(starredKeys.has(left.key));
-				return (
-					starredDelta ||
-					left.category.localeCompare(right.category) ||
-					left.name.localeCompare(right.name)
-				);
-			}),
+			[...filteredRows].sort(
+				(left, right) => Number(starredKeys.has(right.key)) - Number(starredKeys.has(left.key)),
+			),
 		[filteredRows, starredKeys],
 	);
 	const categoryOverview = useMemo(() => getCategoryOverview(rows), [rows]);
@@ -613,6 +604,12 @@ export default function LabsScreen() {
 		});
 	};
 
+	const openPdf = (document: LabsImportDocument) => {
+		void Linking.openURL(
+			withNativeAuthToken(`${API_BASE_URL}/asset/lab_documents/${document.id}/pdf`),
+		);
+	};
+
 	const onImportDocuments = async () => {
 		const result = await DocumentPicker.getDocumentAsync({
 			type: 'application/pdf',
@@ -681,25 +678,12 @@ export default function LabsScreen() {
 	};
 
 	if (dashboardQuery.isLoading || documentsQuery.isLoading) {
-		return (
-			<View style={styles.loadingScreen}>
-				<ActivityIndicator animating text='Loading labs...' />
-			</View>
-		);
+		return <LoadingScreen label='Loading labs...' />;
 	}
 
 	const error = dashboardQuery.error ?? documentsQuery.error;
 	if (error) {
-		return (
-			<ScrollView
-				contentInsetAdjustmentBehavior='automatic'
-				contentContainerStyle={sharedStyles.page}
-			>
-				<Text selectable style={sharedStyles.errorText}>
-					{error.message}
-				</Text>
-			</ScrollView>
-		);
+		return <ErrorPage message={error.message} />;
 	}
 
 	return (
@@ -723,13 +707,7 @@ export default function LabsScreen() {
 					</SegmentButton>
 				</View>
 
-				{notice ? (
-					<Pressable onPress={() => setNotice(null)} style={styles.notice}>
-						<Text selectable style={styles.noticeText}>
-							{notice}
-						</Text>
-					</Pressable>
-				) : null}
+				<Notice message={notice} onDismiss={() => setNotice(null)} />
 
 				{activeSection === 'overview' ? (
 					<LabsOverview
@@ -777,11 +755,7 @@ export default function LabsScreen() {
 							setPreviewDocument(document);
 							setShowFlaggedPreviewOnly(false);
 						}}
-						onOpenPdf={document => {
-							void Linking.openURL(
-								withNativeAuthToken(`${API_BASE_URL}/asset/lab_documents/${document.id}/pdf`),
-							);
-						}}
+						onOpenPdf={openPdf}
 						onRetryDocument={document => {
 							void retryDocumentMutation.mutateAsync({ documentId: document.id });
 						}}
@@ -813,11 +787,7 @@ export default function LabsScreen() {
 				showFlaggedOnly={showFlaggedPreviewOnly}
 				onShowFlaggedOnlyChange={setShowFlaggedPreviewOnly}
 				onClose={() => setPreviewDocument(null)}
-				onOpenPdf={document => {
-					void Linking.openURL(
-						withNativeAuthToken(`${API_BASE_URL}/asset/lab_documents/${document.id}/pdf`),
-					);
-				}}
+				onOpenPdf={openPdf}
 				styles={styles}
 			/>
 		</>
@@ -1143,7 +1113,7 @@ function MeasurementRow({
 	onPress: () => void;
 	styles: ReturnType<typeof labStyles>;
 }) {
-	const latest = row.values[0] ?? row.latest;
+	const latest = row.values[0];
 
 	return (
 		<Pressable onPress={onPress}>
@@ -1435,18 +1405,9 @@ function groupRows(rows: LabMeasurementRow[], shouldGroup: boolean) {
 }
 
 function labStyles(isDark: boolean) {
-	const text = isDark ? '#f9fafb' : '#111827';
-	const muted = isDark ? '#a1a1aa' : '#71717a';
-	const bg = isDark ? '#0f172a' : '#f6f7f9';
-	const border = isDark ? '#27272a' : '#e5e7eb';
+	const { text, muted, border } = appColors(isDark);
 
 	return {
-		loadingScreen: {
-			alignItems: 'center' as const,
-			backgroundColor: bg,
-			flex: 1,
-			justifyContent: 'center' as const,
-		},
 		stack: {
 			gap: 12,
 		},
@@ -1456,17 +1417,6 @@ function labStyles(isDark: boolean) {
 			flexDirection: 'row' as const,
 			gap: 4,
 			padding: 4,
-		},
-		notice: {
-			backgroundColor: isDark ? '#102a43' : '#e6f4ff',
-			borderColor: '#91caff',
-			borderRadius: 8,
-			borderWidth: 1,
-			padding: 10,
-		},
-		noticeText: {
-			color: text,
-			fontSize: 14,
 		},
 		rowBetween: {
 			alignItems: 'center' as const,

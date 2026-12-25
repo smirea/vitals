@@ -47,3 +47,55 @@ export function pageStyles(isDark: boolean) {
 		},
 	};
 }
+
+export function formStyles(isDark: boolean) {
+	const colors = appColors(isDark);
+
+	return {
+		fieldLabel: {
+			color: colors.muted,
+			fontSize: 12,
+			fontWeight: '700' as const,
+			textTransform: 'uppercase' as const,
+		},
+		input: {
+			backgroundColor: colors.surface,
+			borderColor: colors.border,
+			borderRadius: 8,
+			borderWidth: 1,
+			color: colors.text,
+			fontSize: 15,
+			paddingHorizontal: 10,
+			paddingVertical: 8,
+		},
+		multilineInput: {
+			minHeight: 76,
+			textAlignVertical: 'top' as const,
+		},
+		placeholder: {
+			color: colors.muted,
+		},
+		chip: {
+			backgroundColor: colors.surface,
+			borderColor: colors.border,
+			borderRadius: 999,
+			borderWidth: 1,
+			paddingHorizontal: 10,
+			paddingVertical: 6,
+		},
+		chipActive: {
+			backgroundColor: colors.primary,
+			borderColor: colors.primary,
+		},
+		chipText: {
+			color: colors.muted,
+			fontSize: 12,
+			fontWeight: '600' as const,
+		},
+		chipActiveText: {
+			color: '#fff',
+			fontSize: 12,
+			fontWeight: '700' as const,
+		},
+	};
+}

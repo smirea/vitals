@@ -2,26 +2,25 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from 'server/trpc/index.ts';
 import { withNativeAuthToken } from '@/src/api/auth';
 import { API_BASE_URL, useTRPC } from '@/src/api/trpc';
-import { ActivityIndicator, Card, Modal } from '@ant-design/react-native';
+import { Card, Modal } from '@ant-design/react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
-import {
-	Linking,
-	Pressable,
-	ScrollView,
-	Text,
-	TextInput,
-	View,
-	Image,
-	useColorScheme,
-} from 'react-native';
+import { Linking, Pressable, ScrollView, Text, View, Image, useColorScheme } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, FloatingActionButton } from '@/src/components/button';
-import { BottomSheet } from '@/src/components/mobile-ui';
-import { TagSelector } from '@/src/components/tag-selector';
-import { pageStyles } from '@/src/theme/page-styles';
+import {
+	BottomSheet,
+	ErrorPage,
+	LoadingScreen,
+	Notice,
+	SegmentButton,
+	TextField,
+} from '@/src/components/mobile-ui';
+import { parseTagNames, TagSelector } from '@/src/components/tag-selector';
+import { appColors } from '@/src/theme/colors';
+import { formStyles, pageStyles } from '@/src/theme/page-styles';
 
 type RouterOutput = inferRouterOutputs<AppRouter>;
 
@@ -277,7 +276,7 @@ function formValuesToMutationInput(form: PillFormValues) {
 		unit: form.unit.trim(),
 		url: form.url.trim(),
 		note: form.note.trim(),
-		tagNames: parseTagText(form.tagText),
+		tagNames: parseTagNames(form.tagText),
 		images: form.images.map(image => ({
 			id: image.id,
 			fileName: image.fileName,
@@ -295,7 +294,7 @@ function formValuesToMutationInput(form: PillFormValues) {
 			count: normalizePeriodCount(period.count),
 			timing: period.timing || undefined,
 			daysOfWeek: normalizeWeekdaySelection(period.daysOfWeek),
-			tagNames: parseTagText(period.tagText),
+			tagNames: parseTagNames(period.tagText),
 		})),
 	};
 }
@@ -396,17 +395,6 @@ function buildPillExportRow(args: {
 	}
 
 	return exportRow;
-}
-
-function parseTagText(value: string) {
-	const namesByKey = new Map<string, string>();
-	for (const rawValue of value.split(',')) {
-		const name = rawValue.trim();
-		if (!name) continue;
-		const key = name.toLocaleLowerCase();
-		if (!namesByKey.has(key)) namesByKey.set(key, name);
-	}
-	return [...namesByKey.values()];
 }
 
 function normalizeWeekdaySelection(values: readonly PillWeekday[]) {
@@ -723,25 +711,12 @@ export default function PillsScreen() {
 		}));
 	};
 	if (dashboardQuery.isLoading || tagsQuery.isLoading) {
-		return (
-			<View style={styles.loadingScreen}>
-				<ActivityIndicator animating text='Loading pills...' />
-			</View>
-		);
+		return <LoadingScreen label='Loading pills...' />;
 	}
 
 	const error = dashboardQuery.error ?? tagsQuery.error;
 	if (error) {
-		return (
-			<ScrollView
-				contentInsetAdjustmentBehavior='automatic'
-				contentContainerStyle={sharedStyles.page}
-			>
-				<Text selectable style={sharedStyles.errorText}>
-					{error.message}
-				</Text>
-			</ScrollView>
-		);
+		return <ErrorPage message={error.message} />;
 	}
 
 	return (
@@ -750,13 +725,7 @@ export default function PillsScreen() {
 				contentInsetAdjustmentBehavior='automatic'
 				contentContainerStyle={sharedStyles.page}
 			>
-				{notice ? (
-					<Pressable onPress={() => setNotice(null)} style={styles.notice}>
-						<Text selectable style={styles.noticeText}>
-							{notice}
-						</Text>
-					</Pressable>
-				) : null}
+				<Notice message={notice} onDismiss={() => setNotice(null)} />
 
 				{dashboard ? (
 					<PillsTotals
@@ -1015,25 +984,21 @@ function PillEditorSheet({
 						label='Details'
 						active={activeSection === 'details'}
 						onPress={() => setActiveSection('details')}
-						styles={styles}
 					/>
 					<SegmentButton
 						label='Images'
 						active={activeSection === 'images'}
 						onPress={() => setActiveSection('images')}
-						styles={styles}
 					/>
 					<SegmentButton
 						label='Ranges'
 						active={activeSection === 'ranges'}
 						onPress={() => setActiveSection('ranges')}
-						styles={styles}
 					/>
 					<SegmentButton
 						label='Facts'
 						active={activeSection === 'components'}
 						onPress={() => setActiveSection('components')}
-						styles={styles}
 					/>
 				</View>
 
@@ -1343,26 +1308,6 @@ function ComponentEditor({
 	);
 }
 
-function TextField({
-	label,
-	styles,
-	...props
-}: {
-	label: string;
-	styles: ReturnType<typeof pillStyles>;
-} & React.ComponentProps<typeof TextInput>) {
-	return (
-		<View style={styles.field}>
-			<Text style={styles.fieldLabel}>{label}</Text>
-			<TextInput
-				placeholderTextColor={styles.placeholder.color}
-				style={[styles.input, props.multiline && styles.multilineInput]}
-				{...props}
-			/>
-		</View>
-	);
-}
-
 function Chip({
 	label,
 	active,
@@ -1381,48 +1326,16 @@ function Chip({
 	);
 }
 
-function SegmentButton({
-	label,
-	active,
-	onPress,
-	styles,
-}: {
-	label: string;
-	active: boolean;
-	onPress: () => void;
-	styles: ReturnType<typeof pillStyles>;
-}) {
-	return (
-		<Pressable
-			onPress={onPress}
-			style={[styles.segmentButton, active && styles.segmentButtonActive]}
-		>
-			<Text style={active ? styles.segmentButtonActiveText : styles.segmentButtonText}>
-				{label}
-			</Text>
-		</Pressable>
-	);
-}
-
 function toggleWeekday(days: PillWeekday[], day: PillWeekday) {
 	const next = days.includes(day) ? days.filter(value => value !== day) : [...days, day];
 	return normalizeWeekdaySelection(next);
 }
 
 function pillStyles(isDark: boolean) {
-	const text = isDark ? '#f9fafb' : '#111827';
-	const muted = isDark ? '#a1a1aa' : '#71717a';
-	const bg = isDark ? '#0f172a' : '#f6f7f9';
-	const border = isDark ? '#27272a' : '#e5e7eb';
-	const surface = isDark ? '#111827' : '#fff';
+	const { text, muted, border, surface } = appColors(isDark);
 
 	return {
-		loadingScreen: {
-			alignItems: 'center' as const,
-			backgroundColor: bg,
-			flex: 1,
-			justifyContent: 'center' as const,
-		},
+		...formStyles(isDark),
 		stack: {
 			gap: 12,
 		},
@@ -1433,41 +1346,10 @@ function pillStyles(isDark: boolean) {
 			gap: 4,
 			padding: 4,
 		},
-		segmentButton: {
-			borderRadius: 7,
-			flex: 1,
-			paddingVertical: 8,
-		},
-		segmentButtonActive: {
-			backgroundColor: '#1677ff',
-		},
-		segmentButtonText: {
-			color: muted,
-			fontSize: 12,
-			fontWeight: '700' as const,
-			textAlign: 'center' as const,
-		},
-		segmentButtonActiveText: {
-			color: '#fff',
-			fontSize: 12,
-			fontWeight: '700' as const,
-			textAlign: 'center' as const,
-		},
 		actionRow: {
 			flexDirection: 'row' as const,
 			gap: 8,
 			justifyContent: 'flex-end' as const,
-		},
-		notice: {
-			backgroundColor: isDark ? '#102a43' : '#e6f4ff',
-			borderColor: '#91caff',
-			borderRadius: 8,
-			borderWidth: 1,
-			padding: 10,
-		},
-		noticeText: {
-			color: text,
-			fontSize: 14,
 		},
 		rowBetween: {
 			alignItems: 'center' as const,
@@ -1604,29 +1486,6 @@ function pillStyles(isDark: boolean) {
 			flex: 1,
 			gap: 4,
 		},
-		fieldLabel: {
-			color: muted,
-			fontSize: 12,
-			fontWeight: '700' as const,
-			textTransform: 'uppercase' as const,
-		},
-		input: {
-			backgroundColor: surface,
-			borderColor: border,
-			borderRadius: 8,
-			borderWidth: 1,
-			color: text,
-			fontSize: 15,
-			paddingHorizontal: 10,
-			paddingVertical: 8,
-		},
-		multilineInput: {
-			minHeight: 76,
-			textAlignVertical: 'top' as const,
-		},
-		placeholder: {
-			color: muted,
-		},
 		imageRow: {
 			flexDirection: 'row' as const,
 			gap: 10,
@@ -1645,28 +1504,6 @@ function pillStyles(isDark: boolean) {
 			flexDirection: 'row' as const,
 			flexWrap: 'wrap' as const,
 			gap: 6,
-		},
-		chip: {
-			backgroundColor: surface,
-			borderColor: border,
-			borderRadius: 999,
-			borderWidth: 1,
-			paddingHorizontal: 10,
-			paddingVertical: 6,
-		},
-		chipActive: {
-			backgroundColor: '#1677ff',
-			borderColor: '#1677ff',
-		},
-		chipText: {
-			color: muted,
-			fontSize: 12,
-			fontWeight: '600' as const,
-		},
-		chipActiveText: {
-			color: '#fff',
-			fontSize: 12,
-			fontWeight: '700' as const,
 		},
 	};
 }

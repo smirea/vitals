@@ -1,6 +1,5 @@
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from 'server/trpc/index.ts';
-import { ActivityIndicator } from '@ant-design/react-native';
 import { useQuery } from '@tanstack/react-query';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -8,8 +7,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useTRPC, useTRPCClient } from '@/src/api/trpc';
 import { Button, FloatingActionButton, IconButton } from '@/src/components/button';
-import { BottomSheet } from '@/src/components/mobile-ui';
-import { pageStyles } from '@/src/theme/page-styles';
+import {
+	BottomSheet,
+	ErrorPage,
+	LoadingScreen,
+	Notice,
+	SegmentButton,
+} from '@/src/components/mobile-ui';
+import { parseTagNames } from '@/src/components/tag-selector';
+import { appColors } from '@/src/theme/colors';
+import { formStyles, pageStyles } from '@/src/theme/page-styles';
 
 type RouterOutput = inferRouterOutputs<AppRouter>;
 
@@ -144,19 +151,6 @@ function formatCompletedAt(value: string | null) {
 		hour: 'numeric',
 		minute: '2-digit',
 	});
-}
-
-function parseCategoryText(value: string) {
-	const seen = new Set<string>();
-	const categories: string[] = [];
-	for (const rawCategory of value.split(',')) {
-		const category = rawCategory.trim();
-		const key = category.toLocaleLowerCase();
-		if (!category || seen.has(key)) continue;
-		seen.add(key);
-		categories.push(category);
-	}
-	return categories;
 }
 
 export default function SensorsScreen() {
@@ -328,24 +322,11 @@ export default function SensorsScreen() {
 	}
 
 	if (configQuery.isLoading) {
-		return (
-			<View style={styles.loadingScreen}>
-				<ActivityIndicator animating text='Loading sensors...' />
-			</View>
-		);
+		return <LoadingScreen label='Loading sensors...' />;
 	}
 
 	if (configQuery.error) {
-		return (
-			<ScrollView
-				contentInsetAdjustmentBehavior='automatic'
-				contentContainerStyle={sharedStyles.page}
-			>
-				<Text selectable style={sharedStyles.errorText}>
-					{configQuery.error.message}
-				</Text>
-			</ScrollView>
-		);
+		return <ErrorPage message={configQuery.error.message} />;
 	}
 
 	return (
@@ -354,13 +335,7 @@ export default function SensorsScreen() {
 				contentInsetAdjustmentBehavior='automatic'
 				contentContainerStyle={sharedStyles.page}
 			>
-				{notice ? (
-					<Pressable onPress={() => setNotice(null)} style={styles.notice}>
-						<Text selectable style={styles.noticeText}>
-							{notice}
-						</Text>
-					</Pressable>
-				) : null}
+				<Notice message={notice} onDismiss={() => setNotice(null)} />
 
 				<View style={styles.controlPanel}>
 					<View style={styles.rowBetween}>
@@ -409,7 +384,6 @@ export default function SensorsScreen() {
 								label={mode.toUpperCase()}
 								active={outputMode === mode}
 								onPress={() => setOutputMode(mode)}
-								styles={styles}
 							/>
 						))}
 					</View>
@@ -713,7 +687,7 @@ function LabsConfigView({
 				placeholder='comma-separated'
 				placeholderTextColor={styles.placeholder.color}
 				style={styles.input}
-				onChangeText={value => onChange({ ...config, categories: parseCategoryText(value) })}
+				onChangeText={value => onChange({ ...config, categories: parseTagNames(value) })}
 			/>
 			{labCategories.length > 0 ? (
 				<ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -838,29 +812,6 @@ function CsvOutput({
 	);
 }
 
-function SegmentButton({
-	label,
-	active,
-	onPress,
-	styles,
-}: {
-	label: string;
-	active: boolean;
-	onPress: () => void;
-	styles: ReturnType<typeof sensorsStyles>;
-}) {
-	return (
-		<Pressable
-			onPress={onPress}
-			style={[styles.segmentButton, active && styles.segmentButtonActive]}
-		>
-			<Text style={active ? styles.segmentButtonActiveText : styles.segmentButtonText}>
-				{label}
-			</Text>
-		</Pressable>
-	);
-}
-
 function Chip({
 	label,
 	active = false,
@@ -889,19 +840,10 @@ function toggleCategory(categories: string[], category: string) {
 }
 
 function sensorsStyles(isDark: boolean) {
-	const text = isDark ? '#f9fafb' : '#111827';
-	const muted = isDark ? '#a1a1aa' : '#71717a';
-	const bg = isDark ? '#0f172a' : '#f6f7f9';
-	const border = isDark ? '#27272a' : '#e5e7eb';
-	const surface = isDark ? '#111827' : '#fff';
+	const { text, muted, border, surface } = appColors(isDark);
 
 	return {
-		loadingScreen: {
-			alignItems: 'center' as const,
-			backgroundColor: bg,
-			flex: 1,
-			justifyContent: 'center' as const,
-		},
+		...formStyles(isDark),
 		headerRow: {
 			alignItems: 'center' as const,
 			flexDirection: 'row' as const,
@@ -936,17 +878,6 @@ function sensorsStyles(isDark: boolean) {
 			flexDirection: 'row' as const,
 			gap: 8,
 		},
-		notice: {
-			backgroundColor: isDark ? '#102a43' : '#e6f4ff',
-			borderColor: '#91caff',
-			borderRadius: 8,
-			borderWidth: 1,
-			padding: 10,
-		},
-		noticeText: {
-			color: text,
-			fontSize: 14,
-		},
 		title: {
 			color: text,
 			fontSize: 24,
@@ -973,22 +904,6 @@ function sensorsStyles(isDark: boolean) {
 			fontSize: 13,
 			lineHeight: 19,
 		},
-		fieldLabel: {
-			color: muted,
-			fontSize: 12,
-			fontWeight: '700' as const,
-			textTransform: 'uppercase' as const,
-		},
-		input: {
-			backgroundColor: surface,
-			borderColor: border,
-			borderRadius: 8,
-			borderWidth: 1,
-			color: text,
-			fontSize: 15,
-			paddingHorizontal: 10,
-			paddingVertical: 8,
-		},
 		compactInput: {
 			backgroundColor: isDark ? '#0f172a' : '#f6f7f9',
 			borderColor: border,
@@ -1009,36 +924,11 @@ function sensorsStyles(isDark: boolean) {
 			minHeight: 140,
 			textAlignVertical: 'top' as const,
 		},
-		placeholder: {
-			color: muted,
-		},
 		chipRow: {
 			alignItems: 'center' as const,
 			flexDirection: 'row' as const,
 			flexWrap: 'wrap' as const,
 			gap: 6,
-		},
-		chip: {
-			backgroundColor: surface,
-			borderColor: border,
-			borderRadius: 999,
-			borderWidth: 1,
-			paddingHorizontal: 10,
-			paddingVertical: 6,
-		},
-		chipActive: {
-			backgroundColor: '#1677ff',
-			borderColor: '#1677ff',
-		},
-		chipText: {
-			color: muted,
-			fontSize: 12,
-			fontWeight: '600' as const,
-		},
-		chipActiveText: {
-			color: '#fff',
-			fontSize: 12,
-			fontWeight: '700' as const,
 		},
 		pressed: {
 			opacity: 0.75,
@@ -1049,26 +939,6 @@ function sensorsStyles(isDark: boolean) {
 			flexDirection: 'row' as const,
 			gap: 4,
 			padding: 4,
-		},
-		segmentButton: {
-			borderRadius: 7,
-			flex: 1,
-			paddingVertical: 8,
-		},
-		segmentButtonActive: {
-			backgroundColor: '#1677ff',
-		},
-		segmentButtonText: {
-			color: muted,
-			fontSize: 12,
-			fontWeight: '700' as const,
-			textAlign: 'center' as const,
-		},
-		segmentButtonActiveText: {
-			color: '#fff',
-			fontSize: 12,
-			fontWeight: '700' as const,
-			textAlign: 'center' as const,
 		},
 		sensorTitleRow: {
 			alignItems: 'center' as const,
