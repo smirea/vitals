@@ -28,9 +28,6 @@ function getLocalApiBaseUrl() {
 
 	expoUrl.protocol = 'http:';
 	expoUrl.port = API_PORT;
-	expoUrl.pathname = '';
-	expoUrl.search = '';
-	expoUrl.hash = '';
 
 	return expoUrl.origin;
 }

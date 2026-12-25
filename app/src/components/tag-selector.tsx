@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, Text, View, useColorScheme } from 'react-native';
 
 import { BottomSheet } from '@/src/components/mobile-ui';
+import { appColors } from '@/src/theme/colors';
 
 export type TagSelectorTag = {
 	name: string;
@@ -155,10 +156,7 @@ export function TagSelector({
 }
 
 function tagSelectorStyles(isDark: boolean) {
-	const text = isDark ? '#f9fafb' : '#111827';
-	const muted = isDark ? '#a1a1aa' : '#71717a';
-	const surface = isDark ? '#111827' : '#fff';
-	const border = isDark ? '#27272a' : '#e5e7eb';
+	const { text, muted, surface, border } = appColors(isDark);
 
 	return {
 		chipRow: {
